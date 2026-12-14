@@ -157,7 +157,7 @@ Syntax is checked before generation with `bash -n` and the PowerShell parser, th
 ## Local development
 
 ```bash
-make build   # build to bin/gpipe
+make build   # build to dist/gpipe
 make ci      # fmt, vet, lint, and the full test suite
 make help    # everything else
 ```
