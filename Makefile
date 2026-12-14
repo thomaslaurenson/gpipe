@@ -47,6 +47,11 @@ mod_check: ## Check go.mod and go.sum are tidy
 vet: ## Run go vet
 	go vet ./...
 
+.PHONY: check_cross
+check_cross: ## Type-check the windows and darwin builds
+	GOOS=windows go vet ./...
+	GOOS=darwin go vet ./...
+
 .PHONY: lint_bash
 lint_bash: generate_test_fixtures ## Run shellcheck on the rendered install.sh fixtures
 	@for f in $(SH_FIXTURES); do \
@@ -74,6 +79,13 @@ lint_ps: generate_test_fixtures ## Run PSScriptAnalyzer on the rendered install.
 # rendering it and running the real shell linters over the result.
 .PHONY: check
 check: lint_bash lint_ps ## Validate the embedded install templates
+
+.PHONY: check_all
+check_all: fmt_check mod_check vet check_cross check ## Run all static checks
+
+.PHONY: vuln
+vuln: ## Scan for known vulnerabilities reachable from this code
+	go run golang.org/x/vuln/cmd/govulncheck@latest ./...
 
 # TEST
 .PHONY: generate_test_fixtures
@@ -159,7 +171,7 @@ release_check: ## Validate goreleaser config
 
 # TASKS
 .PHONY: ci
-ci: fmt_check mod_check vet check test ## Run all CI checks locally
+ci: check_all test ## Run all CI checks locally
 
 .PHONY: clean
 clean: ## Remove build artefacts
