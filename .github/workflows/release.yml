@@ -1,18 +1,14 @@
 name: Release
 
 on:
-  workflow_call
-
-# Minimum permissions required:
-# - contents: write  to create the GitHub release and upload assets
-# - id-token: write  to obtain the OIDC token for cosign keyless signing
-permissions:
-  contents: write
-  id-token: write
+  workflow_call:
 
 jobs:
   release:
     runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      id-token: write
     # Serialise releases so two tag pushes cannot race on the force-pushed
     # major-version tag below.
     concurrency:
@@ -29,12 +25,6 @@ jobs:
           check-latest: true
           cache: true
 
-      - name: Install cosign
-        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
-
-      - name: Extract release notes from CHANGELOG.md
-        run: make get_changelog TAG=${GITHUB_REF_NAME} > /tmp/release-notes.md
-
       - name: Build binaries
         uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
@@ -43,25 +33,33 @@ jobs:
         env:
           GORELEASER_CURRENT_TAG: ${{ github.ref_name }}
 
+      # gpipe releases itself with the binary this run just built. Its own
+      # action would build the previous release, from the major tag that has
+      # not moved yet, or under `uses: ./` would stamp the install scripts as
+      # made by gpipe `dev`. Running the binary directly leaves cosign to
+      # install here, which the action does for its callers.
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
       - name: Generate install scripts and checksums
         run: |
           ./dist/gpipe-linux-x86_64 generate \
-            --repo "${{ github.repository }}" \
-            --version "${{ github.ref_name }}" \
+            --repo "${GITHUB_REPOSITORY}" \
+            --version "${GITHUB_REF_NAME}" \
             --sign
 
-      - name: Create GitHub release and upload assets
+      - name: Get changelog
+        run: make get_changelog TAG="${GITHUB_REF_NAME}" > /tmp/release-notes.md
+
+      - name: Create release
         run: |
-          gh release create "${{ github.ref_name }}" \
-            --title "${{ github.ref_name }}" \
-            --notes-file /tmp/release-notes.md \
+          gh release create "${GITHUB_REF_NAME}" \
             dist/gpipe-* \
-            install.sh \
-            install.ps1 \
-            checksums.txt \
-            checksums.txt.sigstore.json
+            install.sh install.ps1 \
+            checksums.txt checksums.txt.sigstore.json \
+            --title "${GITHUB_REF_NAME}" \
+            --notes-file /tmp/release-notes.md
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
 
       # This repository is also the action, so consumers write
       # `uses: thomaslaurenson/gpipe@v1`. That ref has to exist and has to

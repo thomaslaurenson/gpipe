@@ -2,7 +2,6 @@ name: PR
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened]
     paths:
       - ".github/workflows/**"
       - "**.go"
@@ -13,18 +12,19 @@ on:
       - .gpipe.yml
       - action.yml
       - "templates/**"
+      # The install script suites are bats and Pester, not Go, so without this
+      # a change to them would run nothing.
       - "test/**"
-
-permissions:
-  contents: read
 
 concurrency:
   group: pr-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 jobs:
   lint:
     uses: ./.github/workflows/lint.yml
-
   test:
     uses: ./.github/workflows/test.yml
