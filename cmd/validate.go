@@ -2,47 +2,49 @@ package cmd
 
 import (
 	"fmt"
-	"os"
 
 	"github.com/spf13/cobra"
 
 	"github.com/thomaslaurenson/gpipe/internal/installer"
 )
 
-var validateCmd = &cobra.Command{
-	Use:   "validate",
-	Short: "Validate config and hooks without generating files",
-	Long: `Validate .gpipe.yml structure, platform identifiers, hook file existence,
+type validateOptions struct {
+	configPath string
+	repo       string
+	version    string
+}
+
+func newValidateCmd() *cobra.Command {
+	var opts validateOptions
+	cmd := &cobra.Command{
+		Use:   "validate",
+		Short: "Validate config and hooks without generating files",
+		Long: `Validate .gpipe.yml structure, platform identifiers, hook file existence,
 hook syntax, and version format. No files are generated.
 
 --repo and --version are optional for validate. If not provided, auto-detection
 from git is attempted. Validation proceeds even if detection fails for these fields.
 
 Suitable as a pre-commit hook or CI lint step.`,
-	RunE: runValidate,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			return runValidate(cmd, opts)
+		},
+	}
+	cmd.Flags().StringVar(&opts.configPath, "config", ".gpipe.yml", "Path to config file")
+	cmd.Flags().StringVar(&opts.repo, "repo", "", "GitHub repo in owner/repo format (optional, auto-detected if not set)")
+	cmd.Flags().StringVar(&opts.version, "version", "", "Version to validate format of (optional, auto-detected if not set)")
+	return cmd
 }
 
-var validateFlags struct {
-	configPath string
-	repo       string
-	version    string
-}
-
-func init() {
-	validateCmd.Flags().StringVar(&validateFlags.configPath, "config", ".gpipe.yml", "Path to config file")
-	validateCmd.Flags().StringVar(&validateFlags.repo, "repo", "", "GitHub repo in owner/repo format (optional, auto-detected if not set)")
-	validateCmd.Flags().StringVar(&validateFlags.version, "version", "", "Version to validate format of (optional, auto-detected if not set)")
-}
-
-func runValidate(cmd *cobra.Command, args []string) error {
-	cfg, err := installer.LoadConfig(validateFlags.configPath)
+func runValidate(cmd *cobra.Command, opts validateOptions) error {
+	cfg, err := installer.LoadConfig(opts.configPath)
 	if err != nil {
 		return err
 	}
 
 	installer.MergeFlags(cfg, installer.FlagValues{
-		GithubRepo: validateFlags.repo,
-		Version:    validateFlags.version,
+		GithubRepo: opts.repo,
+		Version:    opts.version,
 	})
 
 	// Attempt auto-detection for repo and version if not supplied.
@@ -50,13 +52,13 @@ func runValidate(cmd *cobra.Command, args []string) error {
 	// since validate is primarily for checking config file structure.
 	if cfg.GithubRepo == "" {
 		if detected, err := installer.DetectRepo(); err == nil {
-			fmt.Fprintf(os.Stderr, "detected repo: %s\n", detected)
+			fmt.Fprintf(cmd.ErrOrStderr(), "detected repo: %s\n", detected)
 			cfg.GithubRepo = detected
 		}
 	}
 	if cfg.Version == "" {
 		if detected, err := installer.DetectVersion(); err == nil {
-			fmt.Fprintf(os.Stderr, "detected version: %s\n", detected)
+			fmt.Fprintf(cmd.ErrOrStderr(), "detected version: %s\n", detected)
 			cfg.Version = detected
 		}
 	}
@@ -65,6 +67,6 @@ func runValidate(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("validation failed:\n%s", joinErrors(errs))
 	}
 
-	fmt.Println("config is valid")
+	fmt.Fprintln(cmd.OutOrStdout(), "config is valid")
 	return nil
 }

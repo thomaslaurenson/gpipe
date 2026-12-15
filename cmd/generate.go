@@ -10,18 +10,7 @@ import (
 	"github.com/thomaslaurenson/gpipe/internal/installer"
 )
 
-var generateCmd = &cobra.Command{
-	Use:   "generate",
-	Short: "Generate install scripts and checksums",
-	Long: `Generate install.sh, install.ps1, and checksums.txt in the current directory.
-Reads configuration from .gpipe.yml and computes SHA256 checksums for each platform binary.
-
---repo and --version are required. If not provided via flags, they are auto-detected
-from the git remote origin URL and the nearest git tag respectively.`,
-	RunE: runGenerate,
-}
-
-var generateFlags struct {
+type generateOptions struct {
 	repo       string
 	version    string
 	configPath string
@@ -29,34 +18,48 @@ var generateFlags struct {
 	sign       bool
 }
 
-func init() {
-	generateCmd.Flags().StringVar(&generateFlags.repo, "repo", "", "GitHub repo in owner/repo format (auto-detected from git remote if not set)")
-	generateCmd.Flags().StringVar(&generateFlags.version, "version", "", "Release version tag, e.g. v1.2.3 (auto-detected from git tags if not set)")
-	generateCmd.Flags().StringVar(&generateFlags.configPath, "config", ".gpipe.yml", "Path to config file")
-	generateCmd.Flags().BoolVar(&generateFlags.dryRun, "dry-run", false, "Generate scripts without requiring all binaries to be present")
-	generateCmd.Flags().BoolVar(&generateFlags.sign, "sign", false, "Sign checksums.txt with cosign after generation; the installers then verify that signature")
+func (a *App) newGenerateCmd() *cobra.Command {
+	var opts generateOptions
+	cmd := &cobra.Command{
+		Use:   "generate",
+		Short: "Generate install scripts and checksums",
+		Long: `Generate install.sh, install.ps1, and checksums.txt in the current directory.
+Reads configuration from .gpipe.yml and computes SHA256 checksums for each platform binary.
+
+--repo and --version are required. If not provided via flags, they are auto-detected
+from the git remote origin URL and the nearest git tag respectively.`,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			return a.runGenerate(cmd, opts)
+		},
+	}
+	cmd.Flags().StringVar(&opts.repo, "repo", "", "GitHub repo in owner/repo format (auto-detected from git remote if not set)")
+	cmd.Flags().StringVar(&opts.version, "version", "", "Release version tag, e.g. v1.2.3 (auto-detected from git tags if not set)")
+	cmd.Flags().StringVar(&opts.configPath, "config", ".gpipe.yml", "Path to config file")
+	cmd.Flags().BoolVar(&opts.dryRun, "dry-run", false, "Generate scripts without requiring all binaries to be present")
+	cmd.Flags().BoolVar(&opts.sign, "sign", false, "Sign checksums.txt with cosign after generation; the installers then verify that signature")
+	return cmd
 }
 
-func runGenerate(cmd *cobra.Command, args []string) error {
-	cfg, err := installer.LoadConfig(generateFlags.configPath)
+func (a *App) runGenerate(cmd *cobra.Command, opts generateOptions) error {
+	cfg, err := installer.LoadConfig(opts.configPath)
 	if err != nil {
 		return err
 	}
 
 	installer.MergeFlags(cfg, installer.FlagValues{
-		GithubRepo: generateFlags.repo,
-		Version:    generateFlags.version,
+		GithubRepo: opts.repo,
+		Version:    opts.version,
 	})
 
 	cfg.GpipeVersion = Version
-	cfg.Sign = generateFlags.sign
+	cfg.Sign = opts.sign
 
 	if cfg.GithubRepo == "" {
 		detected, err := installer.DetectRepo()
 		if err != nil {
 			return fmt.Errorf("--repo not provided and auto-detection failed: %w", err)
 		}
-		fmt.Fprintf(os.Stderr, "detected repo: %s\n", detected)
+		fmt.Fprintf(cmd.ErrOrStderr(), "detected repo: %s\n", detected)
 		cfg.GithubRepo = detected
 	}
 
@@ -65,12 +68,12 @@ func runGenerate(cmd *cobra.Command, args []string) error {
 		if err != nil {
 			return fmt.Errorf("--version not provided and auto-detection failed: %w", err)
 		}
-		fmt.Fprintf(os.Stderr, "detected version: %s\n", detected)
+		fmt.Fprintf(cmd.ErrOrStderr(), "detected version: %s\n", detected)
 		cfg.Version = detected
 	}
 
 	mode := installer.ModeNormal
-	if generateFlags.dryRun {
+	if opts.dryRun {
 		mode = installer.ModeDryRun
 	}
 
@@ -78,7 +81,7 @@ func runGenerate(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("validation failed:\n%s", joinErrors(errs))
 	}
 
-	out, err := installer.Generate(cfg, templateFS, mode)
+	out, err := installer.Generate(cfg, a.templates, mode)
 	if err != nil {
 		return err
 	}
@@ -93,13 +96,13 @@ func runGenerate(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("writing checksums.txt: %w", err)
 	}
 
-	if generateFlags.sign {
+	if opts.sign {
 		if err := installer.SignChecksums("checksums.txt"); err != nil {
 			return err
 		}
 	}
 
-	fmt.Println("generated install.sh, install.ps1, checksums.txt")
+	fmt.Fprintln(cmd.OutOrStdout(), "generated install.sh, install.ps1, checksums.txt")
 	return nil
 }
 

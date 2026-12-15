@@ -12,10 +12,12 @@ import (
 // v-prefixed form used in generated script headers is derived in internal.
 var Version = "dev"
 
-var versionCmd = &cobra.Command{
-	Use:   "version",
-	Short: "Print the gpipe version",
-	Run: func(cmd *cobra.Command, args []string) {
-		fmt.Printf("gpipe %s\n", Version)
-	},
+func newVersionCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "version",
+		Short: "Print the gpipe version",
+		Run: func(cmd *cobra.Command, _ []string) {
+			fmt.Fprintf(cmd.OutOrStdout(), "gpipe %s\n", Version)
+		},
+	}
 }
