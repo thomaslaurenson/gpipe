@@ -1,13 +1,13 @@
 name: Lint
 
-on: workflow_call
-
-permissions:
-  contents: read
+on:
+  workflow_call:
 
 jobs:
-  go_lint:
+  lint:
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v7
 
@@ -17,8 +17,9 @@ jobs:
           check-latest: true
           cache: true
 
-      - run: make fmt_check
+      # check_all lints the rendered install.sh with shellcheck. The
+      # PSScriptAnalyzer it runs on install.ps1 comes with the runner's
+      # PowerShell.
+      - run: sudo apt-get install -y shellcheck
 
-      - run: make mod_check
-
-      - run: make vet
+      - run: make check_all

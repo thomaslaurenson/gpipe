@@ -1,21 +1,18 @@
 # yaml-language-server: $schema=https://goreleaser.com/static/schema.json
 version: 2
-
 project_name: gpipe
-
 builds:
-  - env:
-      - CGO_ENABLED=0
+  - env: [CGO_ENABLED=0]
     mod_timestamp: "{{ .CommitTimestamp }}"
     binary: >-
       gpipe-{{ .Os }}-{{ if eq .Arch "amd64" }}x86_64{{ else if eq .Arch "arm64" }}aarch64{{ else }}{{ .Arch }}{{ end }}
     no_unique_dist_dir: true
-    goos:
-      - linux
-      - darwin
-      - windows
-    goarch:
-      - amd64
-      - arm64
+    goos: [linux, darwin, windows]
+    # Windows on ARM gets a native build rather than running the x64 one under
+    # emulation. install.ps1 asks for windows_arm64 by name, so .gpipe.yml lists
+    # it too.
+    goarch: [amd64, arm64]
     ldflags:
       - -s -w -X github.com/thomaslaurenson/gpipe/cmd.Version={{.Version}}
+git:
+  ignore_tags: ["*-dev", "dev"]

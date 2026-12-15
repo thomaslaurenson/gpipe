@@ -1,15 +1,19 @@
 name: Test
 
-on: workflow_call
-
-permissions:
-  contents: read
+on:
+  workflow_call:
 
 jobs:
-  go_test:
+  test:
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
     steps:
+      # make test runs the bats suite, which is a submodule. Pester, for the
+      # PowerShell suite, comes with the runner's PowerShell.
       - uses: actions/checkout@v7
+        with:
+          submodules: recursive
 
       - uses: actions/setup-go@v7
         with:
@@ -17,51 +21,4 @@ jobs:
           check-latest: true
           cache: true
 
-      - run: go test -race -count=1 ./...
-
-  bash_test:
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          submodules: recursive  # pulls test/extern/bats
-
-      - uses: actions/setup-go@v7
-        with:
-          go-version-file: go.mod
-          check-latest: true
-          cache: true
-
-      - name: Install shellcheck
-        run: sudo apt-get install -y shellcheck
-
-      - name: Generate test fixtures
-        run: make generate_test_fixtures
-
-      - name: Lint install.sh
-        run: make lint_bash
-
-      - name: Run bats tests
-        run: make test_bash
-
-  ps_test:
-    runs-on: ubuntu-24.04
-    # ubuntu-24.04 ships PowerShell 7.4.x and Pester 5.x pre-installed.
-    # No install step needed.
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: actions/setup-go@v7
-        with:
-          go-version-file: go.mod
-          check-latest: true
-          cache: true
-
-      - name: Generate test fixtures
-        run: make generate_test_fixtures
-
-      - name: Lint install.ps1 (PSScriptAnalyzer)
-        run: make lint_ps
-
-      - name: Run Pester tests
-        run: make test_ps
+      - run: make test
