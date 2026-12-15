@@ -159,8 +159,8 @@ Use this to check `.gpipe.yml` and its hooks before a release:
 
 ```console
 $ gpipe validate --version v1.6.0
-detected repo: thomaslaurenson/gpipe
-config is valid
+[*] Detected repo: thomaslaurenson/gpipe
+[*] Config is valid
 ```
 
 `--repo` and `--version` default to the git remote and the nearest tag, and gpipe prints what it detected. `gpipe generate --dry-run` writes the installers without needing every binary to be built.

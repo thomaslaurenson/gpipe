@@ -59,7 +59,7 @@ func (a *App) runGenerate(cmd *cobra.Command, opts generateOptions) error {
 		if err != nil {
 			return fmt.Errorf("--repo not provided and auto-detection failed: %w", err)
 		}
-		fmt.Fprintf(cmd.ErrOrStderr(), "detected repo: %s\n", detected)
+		fmt.Fprintf(cmd.ErrOrStderr(), "[*] Detected repo: %s\n", detected)
 		cfg.GithubRepo = detected
 	}
 
@@ -68,7 +68,7 @@ func (a *App) runGenerate(cmd *cobra.Command, opts generateOptions) error {
 		if err != nil {
 			return fmt.Errorf("--version not provided and auto-detection failed: %w", err)
 		}
-		fmt.Fprintf(cmd.ErrOrStderr(), "detected version: %s\n", detected)
+		fmt.Fprintf(cmd.ErrOrStderr(), "[*] Detected version: %s\n", detected)
 		cfg.Version = detected
 	}
 
@@ -81,7 +81,7 @@ func (a *App) runGenerate(cmd *cobra.Command, opts generateOptions) error {
 		return fmt.Errorf("validation failed:\n%s", joinErrors(errs))
 	}
 
-	out, err := installer.Generate(cfg, a.templates, mode)
+	out, err := installer.Generate(cfg, a.templates, mode, cmd.ErrOrStderr())
 	if err != nil {
 		return err
 	}
@@ -102,7 +102,7 @@ func (a *App) runGenerate(cmd *cobra.Command, opts generateOptions) error {
 		}
 	}
 
-	fmt.Fprintln(cmd.OutOrStdout(), "generated install.sh, install.ps1, checksums.txt")
+	fmt.Fprintln(cmd.ErrOrStderr(), "[+] Generated install.sh, install.ps1, checksums.txt")
 	return nil
 }
 

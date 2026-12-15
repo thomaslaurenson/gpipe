@@ -132,7 +132,9 @@ func stampVersion(version string) string {
 //
 // tplFS must be an fs.FS with install.sh and install.ps1 at its root.
 // In dry-run mode, missing platform binary files produce warnings instead of errors.
-func Generate(cfg *Config, tplFS fs.FS, mode ValidationMode) (*Output, error) {
+// Warnings, including a syntax check skipped for want of bash or pwsh, are
+// written to warnings.
+func Generate(cfg *Config, tplFS fs.FS, mode ValidationMode, warnings io.Writer) (*Output, error) {
 	shTpl, err := fs.ReadFile(tplFS, "install.sh")
 	if err != nil {
 		return nil, fmt.Errorf("reading install.sh template: %w", err)
@@ -142,19 +144,19 @@ func Generate(cfg *Config, tplFS fs.FS, mode ValidationMode) (*Output, error) {
 		return nil, fmt.Errorf("reading install.ps1 template: %w", err)
 	}
 
-	preShHook, err := loadHook(cfg.Hooks.PreSh, "bash")
+	preShHook, err := loadHook(cfg.Hooks.PreSh, "bash", warnings)
 	if err != nil {
 		return nil, fmt.Errorf("pre-sh hook: %w", err)
 	}
-	postShHook, err := loadHook(cfg.Hooks.PostSh, "bash")
+	postShHook, err := loadHook(cfg.Hooks.PostSh, "bash", warnings)
 	if err != nil {
 		return nil, fmt.Errorf("post-sh hook: %w", err)
 	}
-	prePs1Hook, err := loadHook(cfg.Hooks.PrePs1, "ps1")
+	prePs1Hook, err := loadHook(cfg.Hooks.PrePs1, "ps1", warnings)
 	if err != nil {
 		return nil, fmt.Errorf("pre-ps1 hook: %w", err)
 	}
-	postPs1Hook, err := loadHook(cfg.Hooks.PostPs1, "ps1")
+	postPs1Hook, err := loadHook(cfg.Hooks.PostPs1, "ps1", warnings)
 	if err != nil {
 		return nil, fmt.Errorf("post-ps1 hook: %w", err)
 	}
@@ -204,7 +206,7 @@ func Generate(cfg *Config, tplFS fs.FS, mode ValidationMode) (*Output, error) {
 
 	// After rendering, so the scripts are themselves covered by checksums.txt
 	// and can be verified before being run.
-	checksums, err := buildChecksums(cfg, mode, sh, ps1)
+	checksums, err := buildChecksums(cfg, mode, sh, ps1, warnings)
 	if err != nil {
 		return nil, err
 	}
@@ -232,7 +234,7 @@ func render(tpl string, data *templateData) (string, error) {
 // buildChecksums hashes each configured platform binary, followed by the
 // already-rendered install.sh and install.ps1 content, so both scripts can
 // be verified out-of-band the same way the binaries are.
-func buildChecksums(cfg *Config, mode ValidationMode, installSh, installPs1 string) (string, error) {
+func buildChecksums(cfg *Config, mode ValidationMode, installSh, installPs1 string, warnings io.Writer) (string, error) {
 	var sb strings.Builder
 	for _, platform := range ValidPlatforms {
 		entry, ok := cfg.Platforms[platform]
@@ -242,7 +244,7 @@ func buildChecksums(cfg *Config, mode ValidationMode, installSh, installPs1 stri
 		f, err := os.Open(entry.Path)
 		if err != nil {
 			if mode == ModeDryRun {
-				fmt.Fprintf(os.Stderr, "warning: skipping checksum for %s: file not found at %s\n", platform, entry.Path)
+				fmt.Fprintf(warnings, "[!] Skipping checksum for %s: file not found at %s\n", platform, entry.Path)
 				continue
 			}
 			return "", fmt.Errorf("opening binary for platform %s at %s: %w", platform, entry.Path, err)
@@ -260,7 +262,7 @@ func buildChecksums(cfg *Config, mode ValidationMode, installSh, installPs1 stri
 	return sb.String(), nil
 }
 
-func loadHook(path, shellType string) (string, error) {
+func loadHook(path, shellType string, warnings io.Writer) (string, error) {
 	if path == "" {
 		return "", nil
 	}
@@ -270,26 +272,26 @@ func loadHook(path, shellType string) (string, error) {
 	}
 	content := string(data)
 	if strings.TrimSpace(content) == "" {
-		fmt.Fprintf(os.Stderr, "warning: hook file %q is empty, skipping\n", path)
+		fmt.Fprintf(warnings, "[!] Hook file %q is empty, skipping\n", path)
 		return "", nil
 	}
 	switch shellType {
 	case "bash":
-		if err := validateBashSyntax(path); err != nil {
+		if err := validateBashSyntax(path, warnings); err != nil {
 			return "", err
 		}
 	case "ps1":
-		if err := validatePs1Syntax(path); err != nil {
+		if err := validatePs1Syntax(path, warnings); err != nil {
 			return "", err
 		}
 	}
 	return content, nil
 }
 
-func validateBashSyntax(path string) error {
+func validateBashSyntax(path string, warnings io.Writer) error {
 	bash, err := exec.LookPath("bash")
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "warning: bash not found, skipping syntax check for %q\n", path)
+		fmt.Fprintf(warnings, "[!] bash not found, skipping syntax check for %q\n", path)
 		return nil
 	}
 	out, err := exec.Command(bash, "-n", path).CombinedOutput()
@@ -318,10 +320,10 @@ exit 0
 // catches a broken .ps1 hook before it ends up in a published installer.
 // Skipped with a warning (not an error) when pwsh is unavailable, the same
 // fallback validateBashSyntax uses when bash is missing.
-func validatePs1Syntax(path string) error {
+func validatePs1Syntax(path string, warnings io.Writer) error {
 	pwsh, err := exec.LookPath("pwsh")
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "warning: pwsh not found, skipping syntax check for %q\n", path)
+		fmt.Fprintf(warnings, "[!] pwsh not found, skipping syntax check for %q\n", path)
 		return nil
 	}
 	cmd := exec.Command(pwsh, "-NoProfile", "-NonInteractive", "-Command", ps1ParseCheckScript)

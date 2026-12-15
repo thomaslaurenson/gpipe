@@ -1,7 +1,9 @@
 package installer_test
 
 import (
+	"bytes"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -40,7 +42,7 @@ func minimalCfg(t *testing.T) (*installer.Config, string) {
 func TestGenerate_NoLeftoverMarkers(t *testing.T) {
 	t.Parallel()
 	cfg, _ := minimalCfg(t)
-	out, err := installer.Generate(cfg, testTemplateFS, installer.ModeNormal)
+	out, err := installer.Generate(cfg, testTemplateFS, installer.ModeNormal, io.Discard)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -55,7 +57,7 @@ func TestGenerate_NoLeftoverMarkers(t *testing.T) {
 func TestGenerate_ChecksumFormat(t *testing.T) {
 	t.Parallel()
 	cfg, _ := minimalCfg(t)
-	out, err := installer.Generate(cfg, testTemplateFS, installer.ModeNormal)
+	out, err := installer.Generate(cfg, testTemplateFS, installer.ModeNormal, io.Discard)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -114,7 +116,7 @@ func TestGenerate_MultiplePlatformsChecksumOrder(t *testing.T) {
 		Platforms:  platforms,
 	}
 
-	out, err := installer.Generate(cfg, testTemplateFS, installer.ModeNormal)
+	out, err := installer.Generate(cfg, testTemplateFS, installer.ModeNormal, io.Discard)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -149,7 +151,7 @@ func TestGenerate_MultiplePlatformsChecksumOrder(t *testing.T) {
 func TestGenerate_NoCompletionsOrDotfileWrites(t *testing.T) {
 	t.Parallel()
 	cfg, _ := minimalCfg(t)
-	out, err := installer.Generate(cfg, testTemplateFS, installer.ModeNormal)
+	out, err := installer.Generate(cfg, testTemplateFS, installer.ModeNormal, io.Discard)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -218,7 +220,7 @@ func TestGenerate_HookInjectedAndWrapped(t *testing.T) {
 			}
 			tc.set(cfg, hookPath)
 
-			out, err := installer.Generate(cfg, testTemplateFS, installer.ModeNormal)
+			out, err := installer.Generate(cfg, testTemplateFS, installer.ModeNormal, io.Discard)
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
@@ -237,7 +239,7 @@ func TestGenerate_HookInjectedAndWrapped(t *testing.T) {
 func TestGenerate_NoHookLeavesNoMarker(t *testing.T) {
 	t.Parallel()
 	cfg, _ := minimalCfg(t)
-	out, err := installer.Generate(cfg, testTemplateFS, installer.ModeNormal)
+	out, err := installer.Generate(cfg, testTemplateFS, installer.ModeNormal, io.Discard)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -298,7 +300,7 @@ func TestGenerate_HookSyntaxErrorFails(t *testing.T) {
 			}
 			tc.set(cfg, hookPath)
 
-			_, err := installer.Generate(cfg, testTemplateFS, installer.ModeNormal)
+			_, err := installer.Generate(cfg, testTemplateFS, installer.ModeNormal, io.Discard)
 			if !errors.Is(err, tc.want) {
 				t.Errorf("expected %v, got: %v", tc.want, err)
 			}
@@ -324,9 +326,13 @@ func TestGenerate_Ps1SyntaxCheckSkippedWhenPwshMissing(t *testing.T) {
 	}
 
 	// Should not error on missing pwsh - syntax check is skipped with a warning
-	_, err := installer.Generate(cfg, testTemplateFS, installer.ModeDryRun)
+	var warnings bytes.Buffer
+	_, err := installer.Generate(cfg, testTemplateFS, installer.ModeDryRun, &warnings)
 	if err != nil {
 		t.Fatalf("missing pwsh should skip syntax check, not error: %v", err)
+	}
+	if !strings.Contains(warnings.String(), "pwsh") || !strings.Contains(warnings.String(), hookPath) {
+		t.Errorf("warnings should name pwsh and the hook, got: %q", warnings.String())
 	}
 }
 
@@ -341,9 +347,13 @@ func TestGenerate_DryRunSkipsMissingBinary(t *testing.T) {
 		},
 	}
 
-	out, err := installer.Generate(cfg, testTemplateFS, installer.ModeDryRun)
+	var warnings bytes.Buffer
+	out, err := installer.Generate(cfg, testTemplateFS, installer.ModeDryRun, &warnings)
 	if err != nil {
 		t.Fatalf("dry-run should not error on missing binary, got: %v", err)
+	}
+	if !strings.Contains(warnings.String(), "linux_amd64") {
+		t.Errorf("warnings should name the skipped platform, got: %q", warnings.String())
 	}
 	if strings.Contains(out.Checksums, "mycli-linux-x86_64") {
 		t.Errorf("missing binary should have no checksum entry, got: %q", out.Checksums)
@@ -362,7 +372,7 @@ func TestGenerate_DryRunSkipsMissingBinary(t *testing.T) {
 func TestGenerate_HeaderPresent(t *testing.T) {
 	t.Parallel()
 	cfg, _ := minimalCfg(t)
-	out, err := installer.Generate(cfg, testTemplateFS, installer.ModeNormal)
+	out, err := installer.Generate(cfg, testTemplateFS, installer.ModeNormal, io.Discard)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -379,7 +389,7 @@ func TestGenerate_GpipeVersionStamped(t *testing.T) {
 	cfg, _ := minimalCfg(t) // Version: v1.2.3
 	cfg.GpipeVersion = "v1.4.2"
 
-	out, err := installer.Generate(cfg, testTemplateFS, installer.ModeNormal)
+	out, err := installer.Generate(cfg, testTemplateFS, installer.ModeNormal, io.Discard)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -398,7 +408,7 @@ func TestGenerate_GpipeVersionDefaultsToUnknown(t *testing.T) {
 	t.Parallel()
 	cfg, _ := minimalCfg(t) // GpipeVersion deliberately unset
 
-	out, err := installer.Generate(cfg, testTemplateFS, installer.ModeNormal)
+	out, err := installer.Generate(cfg, testTemplateFS, installer.ModeNormal, io.Discard)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -432,7 +442,7 @@ func TestGenerate_GpipeVersionStampIsTagPrefixed(t *testing.T) {
 			cfg, _ := minimalCfg(t)
 			cfg.GpipeVersion = tc.given
 
-			out, err := installer.Generate(cfg, testTemplateFS, installer.ModeNormal)
+			out, err := installer.Generate(cfg, testTemplateFS, installer.ModeNormal, io.Discard)
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
@@ -489,7 +499,7 @@ func TestGenerate_CosignIdentity(t *testing.T) {
 			cfg.Version = tc.version
 			cfg.Sign = true
 
-			out, err := installer.Generate(cfg, testTemplateFS, installer.ModeNormal)
+			out, err := installer.Generate(cfg, testTemplateFS, installer.ModeNormal, io.Discard)
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
@@ -508,7 +518,7 @@ func TestGenerate_Ps1FunctionsPresent(t *testing.T) {
 	t.Parallel()
 	cfg, _ := minimalCfg(t)
 	cfg.Sign = true // Confirm-Signature is rendered only for a signed release
-	out, err := installer.Generate(cfg, testTemplateFS, installer.ModeNormal)
+	out, err := installer.Generate(cfg, testTemplateFS, installer.ModeNormal, io.Discard)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -533,7 +543,7 @@ func TestGenerate_Ps1FunctionsPresent(t *testing.T) {
 func TestGenerate_Ps1DotSourceGuardPresent(t *testing.T) {
 	t.Parallel()
 	cfg, _ := minimalCfg(t)
-	out, err := installer.Generate(cfg, testTemplateFS, installer.ModeNormal)
+	out, err := installer.Generate(cfg, testTemplateFS, installer.ModeNormal, io.Discard)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -546,7 +556,7 @@ func TestGenerate_Ps1DotSourceGuardPresent(t *testing.T) {
 func TestGenerate_Ps1ScriptScopeConstants(t *testing.T) {
 	t.Parallel()
 	cfg, _ := minimalCfg(t)
-	out, err := installer.Generate(cfg, testTemplateFS, installer.ModeNormal)
+	out, err := installer.Generate(cfg, testTemplateFS, installer.ModeNormal, io.Discard)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -566,7 +576,7 @@ func TestGenerate_ShFunctionsPresent(t *testing.T) {
 	t.Parallel()
 	cfg, _ := minimalCfg(t)
 	cfg.Sign = true // verify_signature is rendered only for a signed release
-	out, err := installer.Generate(cfg, testTemplateFS, installer.ModeNormal)
+	out, err := installer.Generate(cfg, testTemplateFS, installer.ModeNormal, io.Discard)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -592,7 +602,7 @@ func TestGenerate_ShFunctionsPresent(t *testing.T) {
 func TestGenerate_ShBashSourceGuardPresent(t *testing.T) {
 	t.Parallel()
 	cfg, _ := minimalCfg(t)
-	out, err := installer.Generate(cfg, testTemplateFS, installer.ModeNormal)
+	out, err := installer.Generate(cfg, testTemplateFS, installer.ModeNormal, io.Discard)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -607,7 +617,7 @@ func TestGenerate_ShBashSourceGuardPresent(t *testing.T) {
 func TestGenerate_DoesNotRequireCosign(t *testing.T) {
 	t.Parallel()
 	cfg, _ := minimalCfg(t)
-	if _, err := installer.Generate(cfg, testTemplateFS, installer.ModeNormal); err != nil {
+	if _, err := installer.Generate(cfg, testTemplateFS, installer.ModeNormal, io.Discard); err != nil {
 		t.Fatalf("generation should not require cosign, got error: %v", err)
 	}
 }
@@ -618,7 +628,7 @@ func TestGenerate_DoesNotRequireCosign(t *testing.T) {
 func TestGenerate_UnsignedOmitsSignatureVerification(t *testing.T) {
 	t.Parallel()
 	cfg, _ := minimalCfg(t) // Sign deliberately unset
-	out, err := installer.Generate(cfg, testTemplateFS, installer.ModeNormal)
+	out, err := installer.Generate(cfg, testTemplateFS, installer.ModeNormal, io.Discard)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -636,7 +646,7 @@ func TestGenerate_SignedVerifiesSignature(t *testing.T) {
 	t.Parallel()
 	cfg, _ := minimalCfg(t)
 	cfg.Sign = true
-	out, err := installer.Generate(cfg, testTemplateFS, installer.ModeNormal)
+	out, err := installer.Generate(cfg, testTemplateFS, installer.ModeNormal, io.Discard)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -681,8 +691,12 @@ func TestSignChecksums_BashSyntaxCheckSkippedWhenBashMissing(t *testing.T) {
 	}
 
 	// Should not error on missing bash - syntax check is skipped with a warning
-	_, err := installer.Generate(cfg, testTemplateFS, installer.ModeDryRun)
+	var warnings bytes.Buffer
+	_, err := installer.Generate(cfg, testTemplateFS, installer.ModeDryRun, &warnings)
 	if err != nil {
 		t.Fatalf("missing bash should skip syntax check, not error: %v", err)
+	}
+	if !strings.Contains(warnings.String(), "bash") || !strings.Contains(warnings.String(), hookPath) {
+		t.Errorf("warnings should name bash and the hook, got: %q", warnings.String())
 	}
 }

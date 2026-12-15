@@ -52,13 +52,13 @@ func runValidate(cmd *cobra.Command, opts validateOptions) error {
 	// since validate is primarily for checking config file structure.
 	if cfg.GithubRepo == "" {
 		if detected, err := installer.DetectRepo(); err == nil {
-			fmt.Fprintf(cmd.ErrOrStderr(), "detected repo: %s\n", detected)
+			fmt.Fprintf(cmd.ErrOrStderr(), "[*] Detected repo: %s\n", detected)
 			cfg.GithubRepo = detected
 		}
 	}
 	if cfg.Version == "" {
 		if detected, err := installer.DetectVersion(); err == nil {
-			fmt.Fprintf(cmd.ErrOrStderr(), "detected version: %s\n", detected)
+			fmt.Fprintf(cmd.ErrOrStderr(), "[*] Detected version: %s\n", detected)
 			cfg.Version = detected
 		}
 	}
@@ -67,6 +67,6 @@ func runValidate(cmd *cobra.Command, opts validateOptions) error {
 		return fmt.Errorf("validation failed:\n%s", joinErrors(errs))
 	}
 
-	fmt.Fprintln(cmd.OutOrStdout(), "config is valid")
+	fmt.Fprintln(cmd.ErrOrStderr(), "[*] Config is valid")
 	return nil
 }

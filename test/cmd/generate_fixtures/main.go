@@ -100,13 +100,13 @@ func generateFull(fixtureDir, repoRoot string, platforms map[string]installer.Pl
 		},
 	}
 
-	signed, err := installer.Generate(cfg, tplFS, installer.ModeNormal)
+	signed, err := installer.Generate(cfg, tplFS, installer.ModeNormal, os.Stderr)
 	if err != nil {
 		return err
 	}
 
 	cfg.Sign = false
-	unsigned, err := installer.Generate(cfg, tplFS, installer.ModeNormal)
+	unsigned, err := installer.Generate(cfg, tplFS, installer.ModeNormal, os.Stderr)
 	if err != nil {
 		return err
 	}
@@ -137,7 +137,7 @@ func generateChecksums(fixtureDir string, tplFS fs.FS) error {
 		},
 	}
 
-	out, err := installer.Generate(cfg, tplFS, installer.ModeNormal)
+	out, err := installer.Generate(cfg, tplFS, installer.ModeNormal, os.Stderr)
 	if err != nil {
 		return err
 	}
