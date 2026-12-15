@@ -1,18 +1,54 @@
 # gpipe
 
-![Build Status](https://img.shields.io/github/actions/workflow/status/thomaslaurenson/gpipe/tag.yml?style=flat&logo=github) ![Test Status](https://img.shields.io/github/actions/workflow/status/thomaslaurenson/gpipe/tag.yml?style=flat&label=test&logo=github)
+![Release Build](https://img.shields.io/github/actions/workflow/status/thomaslaurenson/gpipe/tag.yml?style=flat&label=release&logo=github) ![Main Build](https://img.shields.io/github/actions/workflow/status/thomaslaurenson/gpipe/main.yml?style=flat&label=main&logo=github)
 
-![Release Version](https://img.shields.io/github/v/release/thomaslaurenson/gpipe?style=flat&logo=github) ![Release Downloads](https://img.shields.io/github/downloads/thomaslaurenson/gpipe/total?label=downloads&logo=github)
+![Release Version](https://img.shields.io/github/v/release/thomaslaurenson/gpipe?style=flat&logo=github) ![Release downloads](https://img.shields.io/github/downloads/thomaslaurenson/gpipe/total?style=flat&label=downloads&logo=github)
 
-![Go Version](https://img.shields.io/github/go-mod/go-version/thomaslaurenson/gpipe?logo=go) ![Code Coverage](https://img.shields.io/badge/Coverage-75.1%25-blue?logo=go)
+![Go Version](https://img.shields.io/github/go-mod/go-version/thomaslaurenson/gpipe?style=flat&logo=go) ![Code Coverage](https://img.shields.io/badge/Coverage-75.1%25-blue?style=flat&logo=go)
 
-Generates `install.sh`, `install.ps1`, and `checksums.txt` for GitHub binary releases, so a project can be installed with `curl | bash`. Language-agnostic: it only needs built binaries on disk, whatever produced them.
+Automated, cross-platform, language-agnostic, opinionated installer generation for GitHub binaries, with checksum and cosign signature verification
 
-The generated installers detect the platform, download the release asset, verify its SHA-256 and, for a signed release, its cosign signature, and install the binary.
+## Overview
 
-## Quick start
+A release that attaches raw binaries leaves every user to pick the right asset, download it, check it and put it on their `PATH`. gpipe generates an `install.sh` and an `install.ps1` that do all of that, so a project installs with `curl | bash`. Each installer detects the platform, downloads the asset, verifies its SHA-256 and, for a signed release, its cosign signature, then installs the binary. gpipe only reads built binaries from disk, so it works whatever produced them.
 
-Add `.gpipe.yml` to the repo root, listing each platform's built binary and its release asset name:
+gpipe runs as a GitHub Action or from the command line. Its installers run on Linux and macOS (`install.sh`) and on Windows (`install.ps1`). It does not build the binaries or publish the release. The step before it builds, and `gh release create` after it publishes.
+
+## Installation
+
+In a workflow, use the action:
+
+```yaml
+- uses: thomaslaurenson/gpipe@v1
+```
+
+The action builds gpipe from its own checkout, with a Go it sets up itself, so `@v1` gets the latest v1.x and `@v1.4.0` pins exactly.
+
+To run gpipe yourself, download a binary from the [releases page](https://github.com/thomaslaurenson/gpipe/releases), or use the installer script:
+
+```sh
+curl -fsSL https://github.com/thomaslaurenson/gpipe/releases/latest/download/install.sh | bash
+```
+
+On Windows, use the PowerShell installer script:
+
+```powershell
+irm https://github.com/thomaslaurenson/gpipe/releases/latest/download/install.ps1 | iex
+```
+
+You can also install with Go:
+
+```sh
+go install github.com/thomaslaurenson/gpipe@latest
+```
+
+To build from a clone, which needs the Go version named in `go.mod`, run `make build`. It writes the binary to `dist/gpipe`.
+
+## Usage
+
+### Add gpipe to a release
+
+List each platform's binary in `.gpipe.yml`, at the root of the repository. `path` is where the build leaves the binary, and `name` is its asset name on the release:
 
 ```yaml
 binary: mycli
@@ -29,14 +65,14 @@ platforms:
     name: mycli-windows-x86_64.exe
 ```
 
-Then build, run gpipe, and create the release:
+Then run gpipe between the build and the release. The pattern is build, gpipe, release, for any toolchain. This workflow builds with goreleaser, and only the build step changes for CMake, Cargo or plain `make`:
 
 ```yaml
 name: Release
 
 on:
   push:
-    tags: ['v*']
+    tags: ["v*"]
 
 jobs:
   release:
@@ -45,11 +81,11 @@ jobs:
       contents: write
       id-token: write  # only needed for cosign_sign
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
-      - uses: actions/setup-go@v6
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
 
@@ -67,7 +103,7 @@ jobs:
 
       - name: Create release
         run: |
-          gh release create "${{ github.ref_name }}" \
+          gh release create "${GITHUB_REF_NAME}" \
             dist/mycli-* \
             install.sh install.ps1 \
             checksums.txt checksums.txt.sigstore.json
@@ -75,14 +111,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
 ```
 
-The pattern is **build -> gpipe -> release** for any toolchain; only the build step changes for CMake, Cargo, or plain `make`.
-
-For Go projects, this `.goreleaser.yml` puts named binaries in the dist root so the paths map straight into `.gpipe.yml`:
+The action takes the tag and the repository from the run, and `action.yml` describes its inputs. For a Go project, this goreleaser build names the binaries to match `.gpipe.yml` and leaves them straight in `dist/`:
 
 ```yaml
 builds:
-  - env:
-      - CGO_ENABLED=0
+  - env: [CGO_ENABLED=0]
     binary: >-
       mycli-{{ .Os }}-{{ if eq .Arch "amd64" }}x86_64{{ else if eq .Arch "arm64" }}aarch64{{ else }}{{ .Arch }}{{ end }}
     no_unique_dist_dir: true
@@ -90,9 +123,53 @@ builds:
     goarch: [amd64, arm64]
 ```
 
+### Install from a release
+
+A release made this way installs with one command:
+
+```sh
+curl -fsSL https://github.com/<owner>/<repo>/releases/latest/download/install.sh | bash
+```
+
+The installer puts the binary in `/usr/local/bin`. Where it cannot write there, it offers `sudo` or `~/.local/bin` at a terminal, and prints both commands otherwise. Pass `--user` to go straight to `~/.local/bin`, with `bash -s -- --user` after the pipe. Run an installer with `--help` for its other options.
+
+### Sign a release
+
+Set `cosign_sign: true` on the action, or pass `--sign` to `gpipe generate`, to sign `checksums.txt` with cosign. The job needs `id-token: write`.
+
+The installers of a signed release check the signature before the checksum. When cosign is installed, the check runs. When it is not, the installer warns and carries on with the checksum alone, and `--no-verify` skips the check even when cosign is installed. The installers of an unsigned release verify the SHA-256 only.
+
+### Check an installer before running it
+
+`checksums.txt` covers `install.sh` and `install.ps1` as well as the binaries, so you can check an installer before you run it. This checks gpipe's own:
+
+```console
+$ curl -fsSLO https://github.com/thomaslaurenson/gpipe/releases/latest/download/install.sh
+$ curl -fsSLO https://github.com/thomaslaurenson/gpipe/releases/latest/download/checksums.txt
+$ sha256sum --check --ignore-missing checksums.txt
+install.sh: OK
+$ bash install.sh
+```
+
+For a signed release, the `verify_signature` function in `install.sh` holds the exact `cosign verify-blob` command that checks `checksums.txt` itself.
+
+### Try a config locally
+
+Use this to check `.gpipe.yml` and its hooks before a release:
+
+```console
+$ gpipe validate --version v1.6.0
+detected repo: thomaslaurenson/gpipe
+config is valid
+```
+
+`--repo` and `--version` default to the git remote and the nearest tag, and gpipe prints what it detected. `gpipe generate --dry-run` writes the installers without needing every binary to be built.
+
+Run `gpipe --help` for every command and flag.
+
 ## Configuration
 
-`.gpipe.yml` has three keys. `path` is the local build output, `name` is the release asset filename:
+`.gpipe.yml` has three keys:
 
 ```yaml
 binary: mycli              # required: binary name, also the name written to disk
@@ -109,36 +186,11 @@ hooks:                     # optional
   post-ps1: .gpipe/post-install.ps1  # after install in install.ps1
 ```
 
-Each generated script carries only the platforms it can install, so `install.sh` never gets a `windows_*` branch. `repo` and `version` are runtime-only and come from flags or git, never from this file. Unknown keys are a parse error rather than being ignored.
+Each installer carries only the platforms it can install, so `install.sh` never has a `windows_*` branch. The repository and version are not in the file, because they belong to the run. An unknown key is an error rather than being ignored.
 
-## Action inputs
+### Hooks
 
-| Input | Default | Description |
-|---|---|---|
-| `version` | `${{ github.ref_name }}` | Release version tag |
-| `repo` | `${{ github.repository }}` | `owner/repo` |
-| `config` | `.gpipe.yml` | Config path relative to repo root |
-| `cosign_sign` | `false` | Sign `checksums.txt` and have the installers verify the signature; needs `id-token: write` |
-
-The action builds gpipe from its own checkout, so `@v1` gets the latest v1.x and `@v1.4.0` pins exactly. It needs Go on the runner, which GitHub-hosted runners provide.
-
-## CLI
-
-```text
-gpipe generate  --repo <owner/repo> --version <vX.Y.Z> [--config <path>] [--sign] [--dry-run]
-gpipe validate  [--repo <owner/repo>] [--version <vX.Y.Z>] [--config <path>]
-gpipe version
-```
-
-Install it with `curl -fsSL https://github.com/thomaslaurenson/gpipe/releases/latest/download/install.sh | bash`, or grab a binary from the [releases page](https://github.com/thomaslaurenson/gpipe/releases).
-
-`--repo` and `--version` fall back to the git remote and `git describe --tags`, printing what they detected. `validate` checks the config without generating; `--dry-run` generates without needing every binary present.
-
-`checksums.txt` covers `install.sh` and `install.ps1` themselves, so an installer can be verified before it is run. With `--sign` it is also cosign-signed and the installers check the signature before the checksum: when cosign is installed the check runs, when it is not the installer warns and continues with the checksum alone, and `--no-verify` skips it even when cosign is present. Without `--sign` the installers verify the SHA-256 only and carry no signature step. The generated `install.sh` carries the exact `cosign verify-blob` invocation, identity regexp included, in its `verify_signature` function.
-
-## Hooks
-
-Hook files are injected verbatim into the generated scripts. Available variables:
+gpipe copies each hook file into its installer as it is. These variables are in scope:
 
 | Variable | Available in | Description |
 |---|---|---|
@@ -147,19 +199,16 @@ Hook files are injected verbatim into the generated scripts. Available variables
 | `BINARY` / `$script:Binary` | pre, post | binary name |
 | `INSTALL_DIR` / `$installDir` | post | where the binary was installed |
 
-Two things to know when writing one:
+A bash hook runs in a subshell that inherits `set -euo pipefail`, and a PowerShell hook runs inside `& { }` with `$ErrorActionPreference = 'Stop'`. Guard anything optional, or a failure stops the install after the binary is already in place. Use `exit 0` to leave a hook without stopping the installer.
 
-- Bash hooks run in a subshell inheriting `set -euo pipefail`, and PowerShell hooks inside `& { }` with `$ErrorActionPreference = 'Stop'`. Anything optional needs guarding, or a failure aborts the install after the binary is already placed. Use `exit 0` to leave the hook without stopping the installer.
-- The `ok`, `info`, `warn`, and `error` helpers are in scope, so hook output matches the installer's `[LEVEL]` formatting.
+The installers' `ok`, `info`, `warn` and `error` helpers are in scope, so a hook's output matches the installer's `[LEVEL]` format. gpipe checks each hook's syntax before generating, with `bash -n`, and with the PowerShell parser when `pwsh` is available.
 
-Syntax is checked before generation with `bash -n` and the PowerShell parser, the latter only when `pwsh` is available.
+## Development
 
-## Local development
+gpipe needs the Go version named in `go.mod`. Its tests are Go, plus [bats-core](https://github.com/bats-core/bats-core) for `install.sh` and Pester for `install.ps1`. bats is a submodule, so a fresh clone needs `git submodule update --init --recursive`. The PowerShell targets need `pwsh` with Pester 5 or later and PSScriptAnalyzer.
 
-```bash
-make build   # build to dist/gpipe
-make ci      # fmt, vet, lint, and the full test suite
-make help    # everything else
+`make help` lists every target. Before you push, run everything CI runs:
+
+```sh
+make ci
 ```
-
-Tests are Go plus [bats-core](https://github.com/bats-core/bats-core) for `install.sh` and Pester for `install.ps1`. bats is a submodule, so a fresh clone needs `git submodule update --init --recursive`. The PowerShell targets need `pwsh` with Pester 5+ and PSScriptAnalyzer.
