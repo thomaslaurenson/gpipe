@@ -7,7 +7,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	gpipe "github.com/thomaslaurenson/gpipe/internal"
+	"github.com/thomaslaurenson/gpipe/internal/installer"
 )
 
 var generateCmd = &cobra.Command{
@@ -38,12 +38,12 @@ func init() {
 }
 
 func runGenerate(cmd *cobra.Command, args []string) error {
-	cfg, err := gpipe.LoadConfig(generateFlags.configPath)
+	cfg, err := installer.LoadConfig(generateFlags.configPath)
 	if err != nil {
 		return err
 	}
 
-	gpipe.MergeFlags(cfg, gpipe.FlagValues{
+	installer.MergeFlags(cfg, installer.FlagValues{
 		GithubRepo: generateFlags.repo,
 		Version:    generateFlags.version,
 	})
@@ -52,7 +52,7 @@ func runGenerate(cmd *cobra.Command, args []string) error {
 	cfg.Sign = generateFlags.sign
 
 	if cfg.GithubRepo == "" {
-		detected, err := gpipe.DetectRepo()
+		detected, err := installer.DetectRepo()
 		if err != nil {
 			return fmt.Errorf("--repo not provided and auto-detection failed: %w", err)
 		}
@@ -61,7 +61,7 @@ func runGenerate(cmd *cobra.Command, args []string) error {
 	}
 
 	if cfg.Version == "" {
-		detected, err := gpipe.DetectVersion()
+		detected, err := installer.DetectVersion()
 		if err != nil {
 			return fmt.Errorf("--version not provided and auto-detection failed: %w", err)
 		}
@@ -69,16 +69,16 @@ func runGenerate(cmd *cobra.Command, args []string) error {
 		cfg.Version = detected
 	}
 
-	mode := gpipe.ModeNormal
+	mode := installer.ModeNormal
 	if generateFlags.dryRun {
-		mode = gpipe.ModeDryRun
+		mode = installer.ModeDryRun
 	}
 
-	if errs := gpipe.Validate(cfg, mode); len(errs) > 0 {
+	if errs := installer.Validate(cfg, mode); len(errs) > 0 {
 		return fmt.Errorf("validation failed:\n%s", joinErrors(errs))
 	}
 
-	out, err := gpipe.Generate(cfg, templateFS, mode)
+	out, err := installer.Generate(cfg, templateFS, mode)
 	if err != nil {
 		return err
 	}
@@ -94,7 +94,7 @@ func runGenerate(cmd *cobra.Command, args []string) error {
 	}
 
 	if generateFlags.sign {
-		if err := gpipe.SignChecksums("checksums.txt"); err != nil {
+		if err := installer.SignChecksums("checksums.txt"); err != nil {
 			return err
 		}
 	}

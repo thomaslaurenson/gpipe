@@ -6,7 +6,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	gpipe "github.com/thomaslaurenson/gpipe/internal"
+	"github.com/thomaslaurenson/gpipe/internal/installer"
 )
 
 var validateCmd = &cobra.Command{
@@ -35,12 +35,12 @@ func init() {
 }
 
 func runValidate(cmd *cobra.Command, args []string) error {
-	cfg, err := gpipe.LoadConfig(validateFlags.configPath)
+	cfg, err := installer.LoadConfig(validateFlags.configPath)
 	if err != nil {
 		return err
 	}
 
-	gpipe.MergeFlags(cfg, gpipe.FlagValues{
+	installer.MergeFlags(cfg, installer.FlagValues{
 		GithubRepo: validateFlags.repo,
 		Version:    validateFlags.version,
 	})
@@ -49,19 +49,19 @@ func runValidate(cmd *cobra.Command, args []string) error {
 	// Validation mode: detection failures are warnings, not hard errors,
 	// since validate is primarily for checking config file structure.
 	if cfg.GithubRepo == "" {
-		if detected, err := gpipe.DetectRepo(); err == nil {
+		if detected, err := installer.DetectRepo(); err == nil {
 			fmt.Fprintf(os.Stderr, "detected repo: %s\n", detected)
 			cfg.GithubRepo = detected
 		}
 	}
 	if cfg.Version == "" {
-		if detected, err := gpipe.DetectVersion(); err == nil {
+		if detected, err := installer.DetectVersion(); err == nil {
 			fmt.Fprintf(os.Stderr, "detected version: %s\n", detected)
 			cfg.Version = detected
 		}
 	}
 
-	if errs := gpipe.Validate(cfg, gpipe.ModeValidate); len(errs) > 0 {
+	if errs := installer.Validate(cfg, installer.ModeValidate); len(errs) > 0 {
 		return fmt.Errorf("validation failed:\n%s", joinErrors(errs))
 	}
 

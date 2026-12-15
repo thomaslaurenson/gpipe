@@ -1,5 +1,5 @@
-// Package gpipe provides configuration loading, validation, and install script generation for gpipe.
-package gpipe
+// Package installer provides configuration loading, validation, and install script generation for gpipe.
+package installer
 
 import (
 	"bytes"
