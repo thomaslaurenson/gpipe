@@ -57,7 +57,7 @@ func (a *App) runGenerate(cmd *cobra.Command, opts generateOptions) error {
 	if cfg.GithubRepo == "" {
 		detected, err := installer.DetectRepo(cmd.Context())
 		if err != nil {
-			return fmt.Errorf("--repo not provided and auto-detection failed: %w", err)
+			return fmt.Errorf("no --repo given, and none found in git: %w", err)
 		}
 		fmt.Fprintf(cmd.ErrOrStderr(), "[*] Detected repo: %s\n", detected)
 		cfg.GithubRepo = detected
@@ -66,7 +66,7 @@ func (a *App) runGenerate(cmd *cobra.Command, opts generateOptions) error {
 	if cfg.Version == "" {
 		detected, err := installer.DetectVersion(cmd.Context())
 		if err != nil {
-			return fmt.Errorf("--version not provided and auto-detection failed: %w", err)
+			return fmt.Errorf("no --version given, and none found in git: %w", err)
 		}
 		fmt.Fprintf(cmd.ErrOrStderr(), "[*] Detected version: %s\n", detected)
 		cfg.Version = detected
@@ -86,14 +86,15 @@ func (a *App) runGenerate(cmd *cobra.Command, opts generateOptions) error {
 		return err
 	}
 
+	// The OS error names the file, so it needs no wrapping
 	if err := os.WriteFile("install.sh", []byte(out.InstallSh), 0o644); err != nil {
-		return fmt.Errorf("writing install.sh: %w", err)
+		return err
 	}
 	if err := os.WriteFile("install.ps1", []byte(out.InstallPs1), 0o644); err != nil {
-		return fmt.Errorf("writing install.ps1: %w", err)
+		return err
 	}
 	if err := os.WriteFile("checksums.txt", []byte(out.Checksums), 0o644); err != nil {
-		return fmt.Errorf("writing checksums.txt: %w", err)
+		return err
 	}
 
 	if opts.sign {

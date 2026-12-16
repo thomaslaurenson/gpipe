@@ -122,7 +122,7 @@ func LoadConfig(path string) (*Config, error) {
 	// An empty (or comment/whitespace-only) file decodes as io.EOF rather
 	// than populating cfg. That is a config with no fields set, not an error.
 	if err := dec.Decode(&cfg); err != nil && !errors.Is(err, io.EOF) {
-		return nil, fmt.Errorf("parsing config file: %w", err)
+		return nil, fmt.Errorf("parsing config file %q: %w", path, err)
 	}
 	return &cfg, nil
 }
@@ -144,18 +144,18 @@ func MergeFlags(cfg *Config, flags FlagValues) {
 func DetectRepo(ctx context.Context) (string, error) {
 	git, err := exec.LookPath("git")
 	if err != nil {
-		return "", fmt.Errorf("git not found in PATH: cannot auto-detect repo")
+		return "", err
 	}
 
 	out, err := command(ctx, git, "remote", "get-url", "origin").CombinedOutput()
 	if err != nil {
-		return "", fmt.Errorf("git remote get-url origin failed: %w\n%s", err, bytes.TrimSpace(out))
+		return "", fmt.Errorf("git remote get-url origin: %w\n%s", err, bytes.TrimSpace(out))
 	}
 
 	remote := strings.TrimSpace(string(out))
 	repo := parseGitRemote(remote)
 	if repo == "" {
-		return "", fmt.Errorf("could not parse owner/repo from git remote URL: %q", remote)
+		return "", fmt.Errorf("remote URL %q does not name an owner/repo", remote)
 	}
 
 	if !repoPattern.MatchString(repo) {
@@ -234,7 +234,7 @@ func parseGitRemote(remote string) string {
 func DetectVersion(ctx context.Context) (string, error) {
 	git, err := exec.LookPath("git")
 	if err != nil {
-		return "", fmt.Errorf("git not found in PATH: cannot auto-detect version")
+		return "", err
 	}
 
 	out, err := command(ctx, git, "describe", "--tags", "--exact-match", "HEAD").CombinedOutput()
@@ -247,12 +247,12 @@ func DetectVersion(ctx context.Context) (string, error) {
 
 	out, err = command(ctx, git, "describe", "--tags", "--abbrev=0").CombinedOutput()
 	if err != nil {
-		return "", fmt.Errorf("git describe failed: no tags found. Create a tag or pass --version explicitly")
+		return "", fmt.Errorf("git describe --tags: %w\n%s", err, bytes.TrimSpace(out))
 	}
 
 	base := strings.TrimSpace(string(out))
 	if !semverPattern.MatchString(base) {
-		return "", fmt.Errorf("detected tag %q is not a semantic version: pass --version explicitly", base)
+		return "", fmt.Errorf("tag %q is not a semantic version", base)
 	}
 
 	version := base + "-dev"

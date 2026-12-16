@@ -248,12 +248,12 @@ func buildChecksums(cfg *Config, mode ValidationMode, installSh, installPs1 stri
 				fmt.Fprintf(warnings, "[!] Skipping checksum for %s: file not found at %s\n", platform, entry.Path)
 				continue
 			}
-			return "", fmt.Errorf("opening binary for platform %s at %s: %w", platform, entry.Path, err)
+			return "", fmt.Errorf("opening binary for platform %q: %w", platform, err)
 		}
 		h := sha256.New()
 		if _, err := io.Copy(h, f); err != nil {
 			f.Close()
-			return "", fmt.Errorf("hashing binary for platform %s: %w", platform, err)
+			return "", fmt.Errorf("hashing binary for platform %q: %w", platform, err)
 		}
 		f.Close()
 		fmt.Fprintf(&sb, "%x  %s\n", h.Sum(nil), entry.Name)
@@ -269,7 +269,7 @@ func loadHook(ctx context.Context, path, shellType string, warnings io.Writer) (
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return "", fmt.Errorf("reading hook file %q: %w", path, err)
+		return "", err
 	}
 	content := string(data)
 	if strings.TrimSpace(content) == "" {
