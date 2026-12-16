@@ -55,7 +55,7 @@ func (a *App) runGenerate(cmd *cobra.Command, opts generateOptions) error {
 	cfg.Sign = opts.sign
 
 	if cfg.GithubRepo == "" {
-		detected, err := installer.DetectRepo()
+		detected, err := installer.DetectRepo(cmd.Context())
 		if err != nil {
 			return fmt.Errorf("--repo not provided and auto-detection failed: %w", err)
 		}
@@ -64,7 +64,7 @@ func (a *App) runGenerate(cmd *cobra.Command, opts generateOptions) error {
 	}
 
 	if cfg.Version == "" {
-		detected, err := installer.DetectVersion()
+		detected, err := installer.DetectVersion(cmd.Context())
 		if err != nil {
 			return fmt.Errorf("--version not provided and auto-detection failed: %w", err)
 		}
@@ -81,7 +81,7 @@ func (a *App) runGenerate(cmd *cobra.Command, opts generateOptions) error {
 		return fmt.Errorf("validation failed:\n%s", joinErrors(errs))
 	}
 
-	out, err := installer.Generate(cfg, a.templates, mode, cmd.ErrOrStderr())
+	out, err := installer.Generate(cmd.Context(), cfg, a.templates, mode, cmd.ErrOrStderr())
 	if err != nil {
 		return err
 	}
@@ -97,7 +97,7 @@ func (a *App) runGenerate(cmd *cobra.Command, opts generateOptions) error {
 	}
 
 	if opts.sign {
-		if err := installer.SignChecksums("checksums.txt"); err != nil {
+		if err := installer.SignChecksums(cmd.Context(), "checksums.txt"); err != nil {
 			return err
 		}
 	}

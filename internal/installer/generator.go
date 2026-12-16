@@ -2,6 +2,7 @@ package installer
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -134,7 +135,7 @@ func stampVersion(version string) string {
 // In dry-run mode, missing platform binary files produce warnings instead of errors.
 // Warnings, including a syntax check skipped for want of bash or pwsh, are
 // written to warnings.
-func Generate(cfg *Config, tplFS fs.FS, mode ValidationMode, warnings io.Writer) (*Output, error) {
+func Generate(ctx context.Context, cfg *Config, tplFS fs.FS, mode ValidationMode, warnings io.Writer) (*Output, error) {
 	shTpl, err := fs.ReadFile(tplFS, "install.sh")
 	if err != nil {
 		return nil, fmt.Errorf("reading install.sh template: %w", err)
@@ -144,19 +145,19 @@ func Generate(cfg *Config, tplFS fs.FS, mode ValidationMode, warnings io.Writer)
 		return nil, fmt.Errorf("reading install.ps1 template: %w", err)
 	}
 
-	preShHook, err := loadHook(cfg.Hooks.PreSh, "bash", warnings)
+	preShHook, err := loadHook(ctx, cfg.Hooks.PreSh, "bash", warnings)
 	if err != nil {
 		return nil, fmt.Errorf("pre-sh hook: %w", err)
 	}
-	postShHook, err := loadHook(cfg.Hooks.PostSh, "bash", warnings)
+	postShHook, err := loadHook(ctx, cfg.Hooks.PostSh, "bash", warnings)
 	if err != nil {
 		return nil, fmt.Errorf("post-sh hook: %w", err)
 	}
-	prePs1Hook, err := loadHook(cfg.Hooks.PrePs1, "ps1", warnings)
+	prePs1Hook, err := loadHook(ctx, cfg.Hooks.PrePs1, "ps1", warnings)
 	if err != nil {
 		return nil, fmt.Errorf("pre-ps1 hook: %w", err)
 	}
-	postPs1Hook, err := loadHook(cfg.Hooks.PostPs1, "ps1", warnings)
+	postPs1Hook, err := loadHook(ctx, cfg.Hooks.PostPs1, "ps1", warnings)
 	if err != nil {
 		return nil, fmt.Errorf("post-ps1 hook: %w", err)
 	}
@@ -262,7 +263,7 @@ func buildChecksums(cfg *Config, mode ValidationMode, installSh, installPs1 stri
 	return sb.String(), nil
 }
 
-func loadHook(path, shellType string, warnings io.Writer) (string, error) {
+func loadHook(ctx context.Context, path, shellType string, warnings io.Writer) (string, error) {
 	if path == "" {
 		return "", nil
 	}
@@ -277,24 +278,24 @@ func loadHook(path, shellType string, warnings io.Writer) (string, error) {
 	}
 	switch shellType {
 	case "bash":
-		if err := validateBashSyntax(path, warnings); err != nil {
+		if err := validateBashSyntax(ctx, path, warnings); err != nil {
 			return "", err
 		}
 	case "ps1":
-		if err := validatePs1Syntax(path, warnings); err != nil {
+		if err := validatePs1Syntax(ctx, path, warnings); err != nil {
 			return "", err
 		}
 	}
 	return content, nil
 }
 
-func validateBashSyntax(path string, warnings io.Writer) error {
+func validateBashSyntax(ctx context.Context, path string, warnings io.Writer) error {
 	bash, err := exec.LookPath("bash")
 	if err != nil {
 		fmt.Fprintf(warnings, "[!] bash not found, skipping syntax check for %q\n", path)
 		return nil
 	}
-	out, err := exec.Command(bash, "-n", path).CombinedOutput()
+	out, err := command(ctx, bash, "-n", path).CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("%w %q:\n%s", ErrBashSyntax, path, bytes.TrimSpace(out))
 	}
@@ -320,13 +321,13 @@ exit 0
 // catches a broken .ps1 hook before it ends up in a published installer.
 // Skipped with a warning (not an error) when pwsh is unavailable, the same
 // fallback validateBashSyntax uses when bash is missing.
-func validatePs1Syntax(path string, warnings io.Writer) error {
+func validatePs1Syntax(ctx context.Context, path string, warnings io.Writer) error {
 	pwsh, err := exec.LookPath("pwsh")
 	if err != nil {
 		fmt.Fprintf(warnings, "[!] pwsh not found, skipping syntax check for %q\n", path)
 		return nil
 	}
-	cmd := exec.Command(pwsh, "-NoProfile", "-NonInteractive", "-Command", ps1ParseCheckScript)
+	cmd := command(ctx, pwsh, "-NoProfile", "-NonInteractive", "-Command", ps1ParseCheckScript)
 	cmd.Env = append(os.Environ(), "GPIPE_HOOK_PATH="+path)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
@@ -338,13 +339,15 @@ func validatePs1Syntax(path string, warnings io.Writer) error {
 // SignChecksums runs `cosign sign-blob --yes` on the given file.
 //
 // Returns a clear error if cosign is not installed.
-func SignChecksums(path string) error {
+func SignChecksums(ctx context.Context, path string) error {
 	cosign, err := exec.LookPath("cosign")
 	if err != nil {
 		return fmt.Errorf("%w: install it from https://docs.sigstore.dev/cosign/system_config/installation/", ErrCosignNotFound)
 	}
 	bundle := path + ".sigstore.json"
-	out, err := exec.Command(cosign, "sign-blob", "--yes", "--bundle="+bundle, path).CombinedOutput()
+	// No deadline of its own: cosign is the only network call gpipe makes, and
+	// its --timeout already bounds it, at three minutes by default
+	out, err := command(ctx, cosign, "sign-blob", "--yes", "--bundle="+bundle, path).CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("%w: %v\n%s", ErrCosignSign, err, bytes.TrimSpace(out))
 	}

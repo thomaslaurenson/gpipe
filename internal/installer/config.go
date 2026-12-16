@@ -3,6 +3,7 @@ package installer
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -140,13 +141,13 @@ func MergeFlags(cfg *Config, flags FlagValues) {
 //
 // Parses the origin remote URL and extracts the owner/repo portion from
 // both HTTPS and SSH remote formats. Requires git to be available in PATH.
-func DetectRepo() (string, error) {
+func DetectRepo(ctx context.Context) (string, error) {
 	git, err := exec.LookPath("git")
 	if err != nil {
 		return "", fmt.Errorf("git not found in PATH: cannot auto-detect repo")
 	}
 
-	out, err := exec.Command(git, "remote", "get-url", "origin").CombinedOutput()
+	out, err := command(ctx, git, "remote", "get-url", "origin").CombinedOutput()
 	if err != nil {
 		return "", fmt.Errorf("git remote get-url origin failed: %w\n%s", err, bytes.TrimSpace(out))
 	}
@@ -230,13 +231,13 @@ func parseGitRemote(remote string) string {
 //
 // Uses git describe to find the nearest tag. Appends -dev if the working
 // tree is dirty or the commit is not exactly on a tag. Requires git in PATH.
-func DetectVersion() (string, error) {
+func DetectVersion(ctx context.Context) (string, error) {
 	git, err := exec.LookPath("git")
 	if err != nil {
 		return "", fmt.Errorf("git not found in PATH: cannot auto-detect version")
 	}
 
-	out, err := exec.Command(git, "describe", "--tags", "--exact-match", "HEAD").CombinedOutput()
+	out, err := command(ctx, git, "describe", "--tags", "--exact-match", "HEAD").CombinedOutput()
 	if err == nil {
 		version := strings.TrimSpace(string(out))
 		if semverPattern.MatchString(version) {
@@ -244,7 +245,7 @@ func DetectVersion() (string, error) {
 		}
 	}
 
-	out, err = exec.Command(git, "describe", "--tags", "--abbrev=0").CombinedOutput()
+	out, err = command(ctx, git, "describe", "--tags", "--abbrev=0").CombinedOutput()
 	if err != nil {
 		return "", fmt.Errorf("git describe failed: no tags found. Create a tag or pass --version explicitly")
 	}

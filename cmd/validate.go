@@ -51,13 +51,13 @@ func runValidate(cmd *cobra.Command, opts validateOptions) error {
 	// Validation mode: detection failures are warnings, not hard errors,
 	// since validate is primarily for checking config file structure.
 	if cfg.GithubRepo == "" {
-		if detected, err := installer.DetectRepo(); err == nil {
+		if detected, err := installer.DetectRepo(cmd.Context()); err == nil {
 			fmt.Fprintf(cmd.ErrOrStderr(), "[*] Detected repo: %s\n", detected)
 			cfg.GithubRepo = detected
 		}
 	}
 	if cfg.Version == "" {
-		if detected, err := installer.DetectVersion(); err == nil {
+		if detected, err := installer.DetectVersion(cmd.Context()); err == nil {
 			fmt.Fprintf(cmd.ErrOrStderr(), "[*] Detected version: %s\n", detected)
 			cfg.Version = detected
 		}

@@ -29,6 +29,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"io/fs"
 	"log"
@@ -100,13 +101,13 @@ func generateFull(fixtureDir, repoRoot string, platforms map[string]installer.Pl
 		},
 	}
 
-	signed, err := installer.Generate(cfg, tplFS, installer.ModeNormal, os.Stderr)
+	signed, err := installer.Generate(context.Background(), cfg, tplFS, installer.ModeNormal, os.Stderr)
 	if err != nil {
 		return err
 	}
 
 	cfg.Sign = false
-	unsigned, err := installer.Generate(cfg, tplFS, installer.ModeNormal, os.Stderr)
+	unsigned, err := installer.Generate(context.Background(), cfg, tplFS, installer.ModeNormal, os.Stderr)
 	if err != nil {
 		return err
 	}
@@ -137,7 +138,7 @@ func generateChecksums(fixtureDir string, tplFS fs.FS) error {
 		},
 	}
 
-	out, err := installer.Generate(cfg, tplFS, installer.ModeNormal, os.Stderr)
+	out, err := installer.Generate(context.Background(), cfg, tplFS, installer.ModeNormal, os.Stderr)
 	if err != nil {
 		return err
 	}
