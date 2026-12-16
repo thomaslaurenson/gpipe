@@ -1,8 +1,9 @@
-// Package gpipe provides configuration loading, validation, and install script generation for gpipe.
-package gpipe
+// Package installer provides configuration loading, validation, and install script generation for gpipe.
+package installer
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -10,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -121,7 +123,7 @@ func LoadConfig(path string) (*Config, error) {
 	// An empty (or comment/whitespace-only) file decodes as io.EOF rather
 	// than populating cfg. That is a config with no fields set, not an error.
 	if err := dec.Decode(&cfg); err != nil && !errors.Is(err, io.EOF) {
-		return nil, fmt.Errorf("parsing config file: %w", err)
+		return nil, fmt.Errorf("parsing config file %q: %w", path, err)
 	}
 	return &cfg, nil
 }
@@ -140,21 +142,21 @@ func MergeFlags(cfg *Config, flags FlagValues) {
 //
 // Parses the origin remote URL and extracts the owner/repo portion from
 // both HTTPS and SSH remote formats. Requires git to be available in PATH.
-func DetectRepo() (string, error) {
+func DetectRepo(ctx context.Context) (string, error) {
 	git, err := exec.LookPath("git")
 	if err != nil {
-		return "", fmt.Errorf("git not found in PATH: cannot auto-detect repo")
+		return "", err
 	}
 
-	out, err := exec.Command(git, "remote", "get-url", "origin").CombinedOutput()
+	out, err := command(ctx, git, "remote", "get-url", "origin").CombinedOutput()
 	if err != nil {
-		return "", fmt.Errorf("git remote get-url origin failed: %w\n%s", err, bytes.TrimSpace(out))
+		return "", fmt.Errorf("git remote get-url origin: %w\n%s", err, bytes.TrimSpace(out))
 	}
 
 	remote := strings.TrimSpace(string(out))
 	repo := parseGitRemote(remote)
 	if repo == "" {
-		return "", fmt.Errorf("could not parse owner/repo from git remote URL: %q", remote)
+		return "", fmt.Errorf("remote URL %q does not name an owner/repo", remote)
 	}
 
 	if !repoPattern.MatchString(repo) {
@@ -230,28 +232,34 @@ func parseGitRemote(remote string) string {
 //
 // Uses git describe to find the nearest tag. Appends -dev if the working
 // tree is dirty or the commit is not exactly on a tag. Requires git in PATH.
-func DetectVersion() (string, error) {
+func DetectVersion(ctx context.Context) (string, error) {
 	git, err := exec.LookPath("git")
 	if err != nil {
-		return "", fmt.Errorf("git not found in PATH: cannot auto-detect version")
+		return "", err
 	}
 
-	out, err := exec.Command(git, "describe", "--tags", "--exact-match", "HEAD").CombinedOutput()
-	if err == nil {
+	out, err := command(ctx, git, "describe", "--tags", "--exact-match", "HEAD").CombinedOutput()
+	switch {
+	case err == nil:
 		version := strings.TrimSpace(string(out))
 		if semverPattern.MatchString(version) {
 			return version, nil
 		}
+	case !exitedNonZero(err):
+		// A non-zero exit means HEAD has no tag of its own, which the nearest
+		// tag below handles. Anything else means git gave no answer, and
+		// falling through would stamp a tagged commit as -dev.
+		return "", fmt.Errorf("git describe --tags --exact-match: %w", err)
 	}
 
-	out, err = exec.Command(git, "describe", "--tags", "--abbrev=0").CombinedOutput()
+	out, err = command(ctx, git, "describe", "--tags", "--abbrev=0").CombinedOutput()
 	if err != nil {
-		return "", fmt.Errorf("git describe failed: no tags found. Create a tag or pass --version explicitly")
+		return "", fmt.Errorf("git describe --tags: %w\n%s", err, bytes.TrimSpace(out))
 	}
 
 	base := strings.TrimSpace(string(out))
 	if !semverPattern.MatchString(base) {
-		return "", fmt.Errorf("detected tag %q is not a semantic version: pass --version explicitly", base)
+		return "", fmt.Errorf("tag %q is not a semantic version", base)
 	}
 
 	version := base + "-dev"
@@ -354,15 +362,5 @@ func validateHookFile(path, key, expectedExt string) error {
 }
 
 func isValidPlatform(platform string) bool {
-	for _, v := range ValidPlatforms {
-		if v == platform {
-			return true
-		}
-	}
-	return false
-}
-
-// ParseGitRemote is an exported wrapper around parseGitRemote for testing.
-func ParseGitRemote(remote string) string {
-	return parseGitRemote(remote)
+	return slices.Contains(ValidPlatforms, platform)
 }

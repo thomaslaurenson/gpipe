@@ -7,21 +7,10 @@ import (
 
 	"github.com/spf13/cobra"
 
-	gpipe "github.com/thomaslaurenson/gpipe/internal"
+	"github.com/thomaslaurenson/gpipe/internal/installer"
 )
 
-var generateCmd = &cobra.Command{
-	Use:   "generate",
-	Short: "Generate install scripts and checksums",
-	Long: `Generate install.sh, install.ps1, and checksums.txt in the current directory.
-Reads configuration from .gpipe.yml and computes SHA256 checksums for each platform binary.
-
---repo and --version are required. If not provided via flags, they are auto-detected
-from the git remote origin URL and the nearest git tag respectively.`,
-	RunE: runGenerate,
-}
-
-var generateFlags struct {
+type generateOptions struct {
 	repo       string
 	version    string
 	configPath string
@@ -29,77 +18,103 @@ var generateFlags struct {
 	sign       bool
 }
 
-func init() {
-	generateCmd.Flags().StringVar(&generateFlags.repo, "repo", "", "GitHub repo in owner/repo format (auto-detected from git remote if not set)")
-	generateCmd.Flags().StringVar(&generateFlags.version, "version", "", "Release version tag, e.g. v1.2.3 (auto-detected from git tags if not set)")
-	generateCmd.Flags().StringVar(&generateFlags.configPath, "config", ".gpipe.yml", "Path to config file")
-	generateCmd.Flags().BoolVar(&generateFlags.dryRun, "dry-run", false, "Generate scripts without requiring all binaries to be present")
-	generateCmd.Flags().BoolVar(&generateFlags.sign, "sign", false, "Sign checksums.txt with cosign after generation; the installers then verify that signature")
+func (a *App) newGenerateCmd() *cobra.Command {
+	var opts generateOptions
+	cmd := &cobra.Command{
+		Use:   "generate",
+		Short: "Generate install scripts and checksums",
+		Long: `Generate install.sh, install.ps1, and checksums.txt in the current directory.
+Reads configuration from .gpipe.yml and computes SHA256 checksums for each platform binary.
+
+--repo and --version are required. If not provided via flags, they are auto-detected
+from the git remote origin URL and the nearest git tag respectively.`,
+		Example: `  # Generate for the repository and tag found in git
+  gpipe generate
+
+  # Name the repository and version instead
+  gpipe generate --repo owner/repo --version v1.2.3
+
+  # Check the scripts before every binary is built
+  gpipe generate --dry-run
+
+  # Sign checksums.txt with cosign as well
+  gpipe generate --sign`,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			return a.runGenerate(cmd, opts)
+		},
+	}
+	cmd.Flags().StringVar(&opts.repo, "repo", "", "repository on GitHub as owner/repo, detected from the origin remote when not given")
+	cmd.Flags().StringVar(&opts.version, "version", "", "release version tag, such as v1.2.3, detected from the nearest git tag when not given")
+	cmd.Flags().StringVar(&opts.configPath, "config", ".gpipe.yml", "path to the config file")
+	cmd.Flags().BoolVar(&opts.dryRun, "dry-run", false, "generate the scripts without requiring every binary to be present")
+	cmd.Flags().BoolVar(&opts.sign, "sign", false, "sign checksums.txt with cosign, so the installers verify that signature")
+	return cmd
 }
 
-func runGenerate(cmd *cobra.Command, args []string) error {
-	cfg, err := gpipe.LoadConfig(generateFlags.configPath)
+func (a *App) runGenerate(cmd *cobra.Command, opts generateOptions) error {
+	cfg, err := installer.LoadConfig(opts.configPath)
 	if err != nil {
 		return err
 	}
 
-	gpipe.MergeFlags(cfg, gpipe.FlagValues{
-		GithubRepo: generateFlags.repo,
-		Version:    generateFlags.version,
+	installer.MergeFlags(cfg, installer.FlagValues{
+		GithubRepo: opts.repo,
+		Version:    opts.version,
 	})
 
 	cfg.GpipeVersion = Version
-	cfg.Sign = generateFlags.sign
+	cfg.Sign = opts.sign
 
 	if cfg.GithubRepo == "" {
-		detected, err := gpipe.DetectRepo()
+		detected, err := installer.DetectRepo(cmd.Context())
 		if err != nil {
-			return fmt.Errorf("--repo not provided and auto-detection failed: %w", err)
+			return fmt.Errorf("no --repo given, and none found in git: %w", err)
 		}
-		fmt.Fprintf(os.Stderr, "detected repo: %s\n", detected)
+		fmt.Fprintf(cmd.ErrOrStderr(), "[*] Detected repo: %s\n", detected)
 		cfg.GithubRepo = detected
 	}
 
 	if cfg.Version == "" {
-		detected, err := gpipe.DetectVersion()
+		detected, err := installer.DetectVersion(cmd.Context())
 		if err != nil {
-			return fmt.Errorf("--version not provided and auto-detection failed: %w", err)
+			return fmt.Errorf("no --version given, and none found in git: %w", err)
 		}
-		fmt.Fprintf(os.Stderr, "detected version: %s\n", detected)
+		fmt.Fprintf(cmd.ErrOrStderr(), "[*] Detected version: %s\n", detected)
 		cfg.Version = detected
 	}
 
-	mode := gpipe.ModeNormal
-	if generateFlags.dryRun {
-		mode = gpipe.ModeDryRun
+	mode := installer.ModeNormal
+	if opts.dryRun {
+		mode = installer.ModeDryRun
 	}
 
-	if errs := gpipe.Validate(cfg, mode); len(errs) > 0 {
+	if errs := installer.Validate(cfg, mode); len(errs) > 0 {
 		return fmt.Errorf("validation failed:\n%s", joinErrors(errs))
 	}
 
-	out, err := gpipe.Generate(cfg, templateFS, mode)
+	out, err := installer.Generate(cmd.Context(), cfg, a.templates, mode, cmd.ErrOrStderr())
 	if err != nil {
 		return err
 	}
 
+	// The OS error names the file, so it needs no wrapping
 	if err := os.WriteFile("install.sh", []byte(out.InstallSh), 0o644); err != nil {
-		return fmt.Errorf("writing install.sh: %w", err)
+		return err
 	}
 	if err := os.WriteFile("install.ps1", []byte(out.InstallPs1), 0o644); err != nil {
-		return fmt.Errorf("writing install.ps1: %w", err)
+		return err
 	}
 	if err := os.WriteFile("checksums.txt", []byte(out.Checksums), 0o644); err != nil {
-		return fmt.Errorf("writing checksums.txt: %w", err)
+		return err
 	}
 
-	if generateFlags.sign {
-		if err := gpipe.SignChecksums("checksums.txt"); err != nil {
+	if opts.sign {
+		if err := installer.SignChecksums(cmd.Context(), "checksums.txt"); err != nil {
 			return err
 		}
 	}
 
-	fmt.Println("generated install.sh, install.ps1, checksums.txt")
+	fmt.Fprintln(cmd.ErrOrStderr(), "[+] Generated install.sh, install.ps1, checksums.txt")
 	return nil
 }
 

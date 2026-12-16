@@ -1,16 +1,18 @@
-package gpipe_test
+package installer_test
 
 import (
+	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 
-	gpipe "github.com/thomaslaurenson/gpipe/internal"
+	"github.com/thomaslaurenson/gpipe/internal/installer"
 )
 
 func TestLoadConfig_FileNotExist(t *testing.T) {
 	t.Parallel()
-	cfg, err := gpipe.LoadConfig("/nonexistent/.gpipe.yml")
+	cfg, err := installer.LoadConfig("/nonexistent/.gpipe.yml")
 	if err != nil {
 		t.Fatalf("expected nil error for missing file, got: %v", err)
 	}
@@ -34,7 +36,7 @@ platforms:
 		t.Fatal(err)
 	}
 
-	cfg, err := gpipe.LoadConfig(path)
+	cfg, err := installer.LoadConfig(path)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -68,7 +70,7 @@ func TestLoadConfig_RemovedKeysRejected(t *testing.T) {
 		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := gpipe.LoadConfig(path); err == nil {
+		if _, err := installer.LoadConfig(path); err == nil {
 			t.Errorf("expected removed key %q to be rejected", key)
 		}
 	}
@@ -89,7 +91,7 @@ platforms:
 	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	cfg, err := gpipe.LoadConfig(path)
+	cfg, err := installer.LoadConfig(path)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -108,7 +110,7 @@ func TestLoadConfig_MalformedYAML(t *testing.T) {
 	if err := os.WriteFile(path, []byte("binary: [\ninvalid"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	_, err := gpipe.LoadConfig(path)
+	_, err := installer.LoadConfig(path)
 	if err == nil {
 		t.Fatal("expected error for malformed YAML, got nil")
 	}
@@ -128,7 +130,7 @@ hooks:
 	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	_, err := gpipe.LoadConfig(path)
+	_, err := installer.LoadConfig(path)
 	if err == nil {
 		t.Fatal("expected error for unknown field pre_sh, got nil")
 	}
@@ -141,7 +143,7 @@ func TestLoadConfig_EmptyFileNoError(t *testing.T) {
 	if err := os.WriteFile(path, []byte(""), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	cfg, err := gpipe.LoadConfig(path)
+	cfg, err := installer.LoadConfig(path)
 	if err != nil {
 		t.Fatalf("expected nil error for empty file, got: %v", err)
 	}
@@ -157,7 +159,7 @@ func TestLoadConfig_CommentOnlyFileNoError(t *testing.T) {
 	if err := os.WriteFile(path, []byte("# just a comment\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	cfg, err := gpipe.LoadConfig(path)
+	cfg, err := installer.LoadConfig(path)
 	if err != nil {
 		t.Fatalf("expected nil error for comment-only file, got: %v", err)
 	}
@@ -168,8 +170,8 @@ func TestLoadConfig_CommentOnlyFileNoError(t *testing.T) {
 
 func TestMergeFlags_OverridesApplied(t *testing.T) {
 	t.Parallel()
-	cfg := &gpipe.Config{Binary: "old", GithubRepo: "old/old"}
-	gpipe.MergeFlags(cfg, gpipe.FlagValues{
+	cfg := &installer.Config{Binary: "old", GithubRepo: "old/old"}
+	installer.MergeFlags(cfg, installer.FlagValues{
 		GithubRepo: "new/repo",
 		Version:    "v1.0.0",
 	})
@@ -183,8 +185,8 @@ func TestMergeFlags_OverridesApplied(t *testing.T) {
 
 func TestMergeFlags_EmptyFlagsDoNotOverride(t *testing.T) {
 	t.Parallel()
-	cfg := &gpipe.Config{Binary: "mycli", GithubRepo: "owner/repo"}
-	gpipe.MergeFlags(cfg, gpipe.FlagValues{})
+	cfg := &installer.Config{Binary: "mycli", GithubRepo: "owner/repo"}
+	installer.MergeFlags(cfg, installer.FlagValues{})
 	if cfg.Binary != "mycli" {
 		t.Errorf("empty flag should not override binary, got %q", cfg.Binary)
 	}
@@ -193,12 +195,12 @@ func TestMergeFlags_EmptyFlagsDoNotOverride(t *testing.T) {
 	}
 }
 
-func minimalValidConfig() *gpipe.Config {
-	return &gpipe.Config{
+func minimalValidConfig() *installer.Config {
+	return &installer.Config{
 		GithubRepo: "owner/repo",
 		Version:    "v1.2.3",
 		Binary:     "mycli",
-		Platforms: map[string]gpipe.PlatformEntry{
+		Platforms: map[string]installer.PlatformEntry{
 			"linux_amd64": {Path: "/nonexistent/path", Name: "mycli-linux-x86_64"},
 		},
 	}
@@ -208,7 +210,7 @@ func TestValidate_MissingRepo(t *testing.T) {
 	t.Parallel()
 	cfg := minimalValidConfig()
 	cfg.GithubRepo = ""
-	errs := gpipe.Validate(cfg, gpipe.ModeValidate)
+	errs := installer.Validate(cfg, installer.ModeValidate)
 	assertContainsError(t, errs, "missing required field: repo")
 }
 
@@ -216,7 +218,7 @@ func TestValidate_BadRepoFormat(t *testing.T) {
 	t.Parallel()
 	cfg := minimalValidConfig()
 	cfg.GithubRepo = "notarepo"
-	errs := gpipe.Validate(cfg, gpipe.ModeValidate)
+	errs := installer.Validate(cfg, installer.ModeValidate)
 	assertContainsError(t, errs, "invalid repo")
 }
 
@@ -224,7 +226,7 @@ func TestValidate_MissingVersion(t *testing.T) {
 	t.Parallel()
 	cfg := minimalValidConfig()
 	cfg.Version = ""
-	errs := gpipe.Validate(cfg, gpipe.ModeValidate)
+	errs := installer.Validate(cfg, installer.ModeValidate)
 	assertContainsError(t, errs, "missing required field: version")
 }
 
@@ -245,7 +247,7 @@ func TestValidate_InvalidVersionNormal(t *testing.T) {
 			t.Parallel()
 			cfg := minimalValidConfig()
 			cfg.Version = tc.version
-			errs := gpipe.Validate(cfg, gpipe.ModeNormal)
+			errs := installer.Validate(cfg, installer.ModeNormal)
 			assertContainsError(t, errs, "invalid version")
 		})
 	}
@@ -269,13 +271,28 @@ func TestValidate_ValidVersionFormats(t *testing.T) {
 			t.Parallel()
 			cfg := minimalValidConfig()
 			cfg.Version = tc.version
-			errs := gpipe.Validate(cfg, gpipe.ModeValidate)
+			errs := installer.Validate(cfg, installer.ModeValidate)
 			for _, e := range errs {
 				if e.Error() == "invalid version" {
 					t.Errorf("version %q should be valid but got error: %v", tc.version, e)
 				}
 			}
 		})
+	}
+}
+
+// A tag lookup that does not finish is not an untagged HEAD. Falling through to
+// the nearest tag would stamp a release built exactly on v1.2.3 as v1.2.3-dev.
+func TestDetectVersion_UnfinishedTagLookupIsAnError(t *testing.T) {
+	fakeTool(t, "git", `case "$*" in
+  *--exact-match*) echo v1.2.3; sleep 3 & ;;
+  *) echo v1.2.3 ;;
+esac
+`)
+
+	version, err := installer.DetectVersion(t.Context())
+	if !errors.Is(err, exec.ErrWaitDelay) {
+		t.Errorf("expected %v, got version %q and error: %v", exec.ErrWaitDelay, version, err)
 	}
 }
 
@@ -299,7 +316,7 @@ func TestValidate_NormalModeAcceptsPrereleaseAndDevSuffix(t *testing.T) {
 			t.Parallel()
 			cfg := minimalValidConfig()
 			cfg.Version = tc.version
-			errs := gpipe.Validate(cfg, gpipe.ModeNormal)
+			errs := installer.Validate(cfg, installer.ModeNormal)
 			for _, e := range errs {
 				if contains(e.Error(), "invalid version") {
 					t.Errorf("version %q should be valid in normal mode but got error: %v", tc.version, e)
@@ -313,7 +330,7 @@ func TestValidate_DryRunAllowsPlaceholderVersion(t *testing.T) {
 	t.Parallel()
 	cfg := minimalValidConfig()
 	cfg.Version = "v0.0.0-dry-run"
-	errs := gpipe.Validate(cfg, gpipe.ModeDryRun)
+	errs := installer.Validate(cfg, installer.ModeDryRun)
 	for _, e := range errs {
 		if e.Error() != "" && contains(e.Error(), "invalid version") {
 			t.Errorf("dry-run should allow placeholder version, got: %v", e)
@@ -324,8 +341,8 @@ func TestValidate_DryRunAllowsPlaceholderVersion(t *testing.T) {
 func TestValidate_UnknownPlatform(t *testing.T) {
 	t.Parallel()
 	cfg := minimalValidConfig()
-	cfg.Platforms = map[string]gpipe.PlatformEntry{"solaris_amd64": {Path: "./bin", Name: "mycli-solaris-x86_64"}}
-	errs := gpipe.Validate(cfg, gpipe.ModeValidate)
+	cfg.Platforms = map[string]installer.PlatformEntry{"solaris_amd64": {Path: "./bin", Name: "mycli-solaris-x86_64"}}
+	errs := installer.Validate(cfg, installer.ModeValidate)
 	assertContainsError(t, errs, "unknown platform identifier")
 }
 
@@ -333,7 +350,7 @@ func TestValidate_MissingBinary(t *testing.T) {
 	t.Parallel()
 	cfg := minimalValidConfig()
 	cfg.Binary = ""
-	errs := gpipe.Validate(cfg, gpipe.ModeValidate)
+	errs := installer.Validate(cfg, installer.ModeValidate)
 	assertContainsError(t, errs, "missing required config field: binary")
 }
 
@@ -345,7 +362,7 @@ func TestValidate_HookWrongExtension(t *testing.T) {
 
 	cfg := minimalValidConfig()
 	cfg.Hooks.PreSh = hookPath
-	errs := gpipe.Validate(cfg, gpipe.ModeValidate)
+	errs := installer.Validate(cfg, installer.ModeValidate)
 	assertContainsError(t, errs, "expected \".sh\"")
 }
 
@@ -353,23 +370,23 @@ func TestValidate_HookFileMissing(t *testing.T) {
 	t.Parallel()
 	cfg := minimalValidConfig()
 	cfg.Hooks.PostSh = "/nonexistent/hook.sh"
-	errs := gpipe.Validate(cfg, gpipe.ModeValidate)
+	errs := installer.Validate(cfg, installer.ModeValidate)
 	assertContainsError(t, errs, "not found")
 }
 
 func TestValidate_NormalModeBinaryFileMissing(t *testing.T) {
 	t.Parallel()
 	cfg := minimalValidConfig()
-	cfg.Platforms = map[string]gpipe.PlatformEntry{"linux_amd64": {Path: "/nonexistent/binary", Name: "mycli-linux-x86_64"}}
-	errs := gpipe.Validate(cfg, gpipe.ModeNormal)
+	cfg.Platforms = map[string]installer.PlatformEntry{"linux_amd64": {Path: "/nonexistent/binary", Name: "mycli-linux-x86_64"}}
+	errs := installer.Validate(cfg, installer.ModeNormal)
 	assertContainsError(t, errs, "not found")
 }
 
 func TestValidate_ValidateModeIgnoresMissingBinaryFiles(t *testing.T) {
 	t.Parallel()
 	cfg := minimalValidConfig()
-	cfg.Platforms = map[string]gpipe.PlatformEntry{"linux_amd64": {Path: "/nonexistent/binary", Name: "mycli-linux-x86_64"}}
-	errs := gpipe.Validate(cfg, gpipe.ModeValidate)
+	cfg.Platforms = map[string]installer.PlatformEntry{"linux_amd64": {Path: "/nonexistent/binary", Name: "mycli-linux-x86_64"}}
+	errs := installer.Validate(cfg, installer.ModeValidate)
 	for _, e := range errs {
 		if contains(e.Error(), "binary file for platform") {
 			t.Errorf("validate mode should not check binary file existence, got: %v", e)
@@ -379,8 +396,8 @@ func TestValidate_ValidateModeIgnoresMissingBinaryFiles(t *testing.T) {
 
 func TestMergeFlags_CLIOverridesRepoAndVersion(t *testing.T) {
 	t.Parallel()
-	cfg := &gpipe.Config{GithubRepo: "old/repo", Version: "v1.0.0"}
-	gpipe.MergeFlags(cfg, gpipe.FlagValues{GithubRepo: "cli/repo", Version: "v2.0.0"})
+	cfg := &installer.Config{GithubRepo: "old/repo", Version: "v1.0.0"}
+	installer.MergeFlags(cfg, installer.FlagValues{GithubRepo: "cli/repo", Version: "v2.0.0"})
 	if cfg.GithubRepo != "cli/repo" {
 		t.Errorf("CLI --repo should override, got %q", cfg.GithubRepo)
 	}
@@ -392,22 +409,22 @@ func TestMergeFlags_CLIOverridesRepoAndVersion(t *testing.T) {
 func TestValidate_DuplicateAssetNames(t *testing.T) {
 	t.Parallel()
 	cfg := minimalValidConfig()
-	cfg.Platforms = map[string]gpipe.PlatformEntry{
+	cfg.Platforms = map[string]installer.PlatformEntry{
 		"linux_amd64": {Path: "/dist/my-tool-x86_64", Name: "my-tool"},
 		"linux_arm64": {Path: "/dist/my-tool-aarch64", Name: "my-tool"},
 	}
-	errs := gpipe.Validate(cfg, gpipe.ModeValidate)
+	errs := installer.Validate(cfg, installer.ModeValidate)
 	assertContainsError(t, errs, "resolve to the same asset name")
 }
 
 func TestValidate_UniqueAssetNamesNoError(t *testing.T) {
 	t.Parallel()
 	cfg := minimalValidConfig()
-	cfg.Platforms = map[string]gpipe.PlatformEntry{
+	cfg.Platforms = map[string]installer.PlatformEntry{
 		"linux_amd64": {Path: "/dist/my-tool-x86_64", Name: "my-tool-x86_64"},
 		"linux_arm64": {Path: "/dist/my-tool-aarch64", Name: "my-tool-aarch64"},
 	}
-	errs := gpipe.Validate(cfg, gpipe.ModeValidate)
+	errs := installer.Validate(cfg, installer.ModeValidate)
 	for _, e := range errs {
 		if contains(e.Error(), "resolve to the same asset name") {
 			t.Errorf("unique asset names should not trigger uniqueness error, got: %v", e)
@@ -426,7 +443,7 @@ func TestParseGitRemote_HTTPS(t *testing.T) {
 		{"https://github.com/org/my-tool.git", "org/my-tool"},
 	}
 	for _, tc := range tests {
-		got := gpipe.ParseGitRemote(tc.remote)
+		got := installer.ParseGitRemote(tc.remote)
 		if got != tc.expected {
 			t.Errorf("ParseGitRemote(%q) = %q, want %q", tc.remote, got, tc.expected)
 		}
@@ -444,7 +461,7 @@ func TestParseGitRemote_SSH(t *testing.T) {
 		{"git@github.com:org/my-tool.git", "org/my-tool"},
 	}
 	for _, tc := range tests {
-		got := gpipe.ParseGitRemote(tc.remote)
+		got := installer.ParseGitRemote(tc.remote)
 		if got != tc.expected {
 			t.Errorf("ParseGitRemote(%q) = %q, want %q", tc.remote, got, tc.expected)
 		}
@@ -453,7 +470,7 @@ func TestParseGitRemote_SSH(t *testing.T) {
 
 func TestParseGitRemote_Invalid(t *testing.T) {
 	t.Parallel()
-	got := gpipe.ParseGitRemote("not-a-remote")
+	got := installer.ParseGitRemote("not-a-remote")
 	if got != "" {
 		t.Errorf("expected empty string for invalid remote, got %q", got)
 	}
@@ -473,7 +490,7 @@ func TestParseGitRemote_SSHURL(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			got := gpipe.ParseGitRemote(tc.remote)
+			got := installer.ParseGitRemote(tc.remote)
 			if got != tc.expected {
 				t.Errorf("ParseGitRemote(%q) = %q, want %q", tc.remote, got, tc.expected)
 			}
@@ -498,7 +515,7 @@ func TestParseGitRemote_RejectsNonGithubHost(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			got := gpipe.ParseGitRemote(tc.remote)
+			got := installer.ParseGitRemote(tc.remote)
 			if got != "" {
 				t.Errorf("ParseGitRemote(%q) = %q, want empty string (non-github host)", tc.remote, got)
 			}
@@ -526,7 +543,7 @@ func TestValidate_RejectsMetacharsInRepo(t *testing.T) {
 	for _, p := range injectionPayloads {
 		cfg := minimalValidConfig()
 		cfg.GithubRepo = "owner/" + p
-		errs := gpipe.Validate(cfg, gpipe.ModeValidate)
+		errs := installer.Validate(cfg, installer.ModeValidate)
 		assertContainsError(t, errs, "invalid repo")
 	}
 }
@@ -536,7 +553,7 @@ func TestValidate_RejectsMetacharsInBinary(t *testing.T) {
 	for _, p := range injectionPayloads {
 		cfg := minimalValidConfig()
 		cfg.Binary = p
-		errs := gpipe.Validate(cfg, gpipe.ModeValidate)
+		errs := installer.Validate(cfg, installer.ModeValidate)
 		assertContainsError(t, errs, "invalid binary")
 	}
 }
@@ -545,10 +562,10 @@ func TestValidate_RejectsMetacharsInAssetName(t *testing.T) {
 	t.Parallel()
 	for _, p := range injectionPayloads {
 		cfg := minimalValidConfig()
-		cfg.Platforms = map[string]gpipe.PlatformEntry{
+		cfg.Platforms = map[string]installer.PlatformEntry{
 			"linux_amd64": {Path: "/nonexistent/path", Name: p},
 		}
-		errs := gpipe.Validate(cfg, gpipe.ModeValidate)
+		errs := installer.Validate(cfg, installer.ModeValidate)
 		assertContainsError(t, errs, "invalid asset name")
 	}
 }
@@ -556,20 +573,20 @@ func TestValidate_RejectsMetacharsInAssetName(t *testing.T) {
 func TestValidate_RejectsEmptyAssetName(t *testing.T) {
 	t.Parallel()
 	cfg := minimalValidConfig()
-	cfg.Platforms = map[string]gpipe.PlatformEntry{
+	cfg.Platforms = map[string]installer.PlatformEntry{
 		"linux_amd64": {Path: "/nonexistent/path", Name: ""},
 	}
-	errs := gpipe.Validate(cfg, gpipe.ModeValidate)
+	errs := installer.Validate(cfg, installer.ModeValidate)
 	assertContainsError(t, errs, "empty asset name")
 }
 
 func TestValidate_AcceptsDottedAssetNames(t *testing.T) {
 	t.Parallel()
 	cfg := minimalValidConfig()
-	cfg.Platforms = map[string]gpipe.PlatformEntry{
+	cfg.Platforms = map[string]installer.PlatformEntry{
 		"windows_amd64": {Path: "/nonexistent/path", Name: "my.cli-tool_v2.exe"},
 	}
-	errs := gpipe.Validate(cfg, gpipe.ModeValidate)
+	errs := installer.Validate(cfg, installer.ModeValidate)
 	for _, e := range errs {
 		if contains(e.Error(), "asset name") {
 			t.Errorf("valid dotted asset name was rejected: %v", e)

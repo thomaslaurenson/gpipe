@@ -1,7 +1,7 @@
-// generate_fixtures renders the install-script fixtures used by the bash (bats)
-// and PowerShell (Pester) test suites into test/fixtures/, using the real gpipe
-// generator so the fixtures always match the current templates rather than
-// being hand-maintained.
+// Command generate_fixtures renders the install-script fixtures used by the
+// bash (bats) and PowerShell (Pester) test suites into test/fixtures/, using
+// the real gpipe generator so the fixtures always match the current templates
+// rather than being hand-maintained.
 //
 // It produces:
 //
@@ -29,13 +29,14 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"io/fs"
 	"log"
 	"os"
 	"path/filepath"
 
-	gpipe "github.com/thomaslaurenson/gpipe/internal"
+	"github.com/thomaslaurenson/gpipe/internal/installer"
 )
 
 func main() {
@@ -55,7 +56,7 @@ func main() {
 		log.Fatalf("writing fake binary: %v", err)
 	}
 
-	platforms := map[string]gpipe.PlatformEntry{
+	platforms := map[string]installer.PlatformEntry{
 		"linux_amd64":   {Path: fakeBinary, Name: "mytool_linux_amd64"},
 		"linux_arm64":   {Path: fakeBinary, Name: "mytool_linux_arm64"},
 		"darwin_amd64":  {Path: fakeBinary, Name: "mytool_darwin_amd64"},
@@ -79,10 +80,10 @@ func main() {
 
 // generateFull renders the install scripts, signed and unsigned, with pre/post
 // hooks sourced from test/fixtures/hooks/.
-func generateFull(fixtureDir, repoRoot string, platforms map[string]gpipe.PlatformEntry, tplFS fs.FS) error {
+func generateFull(fixtureDir, repoRoot string, platforms map[string]installer.PlatformEntry, tplFS fs.FS) error {
 	hooksDir := filepath.Join(repoRoot, "test", "fixtures", "hooks")
 
-	cfg := &gpipe.Config{
+	cfg := &installer.Config{
 		GithubRepo: "testowner/testrepo",
 		Version:    "v1.2.3",
 		// Pinned so fixtures do not churn as `git describe` output changes
@@ -92,7 +93,7 @@ func generateFull(fixtureDir, repoRoot string, platforms map[string]gpipe.Platfo
 		// Signed, so the suites can exercise verify_signature and
 		// Confirm-Signature with mocked cosign
 		Sign: true,
-		Hooks: gpipe.Hooks{
+		Hooks: installer.Hooks{
 			PreSh:   filepath.Join(hooksDir, "pre_install.sh"),
 			PostSh:  filepath.Join(hooksDir, "post_install.sh"),
 			PrePs1:  filepath.Join(hooksDir, "pre_install.ps1"),
@@ -100,13 +101,13 @@ func generateFull(fixtureDir, repoRoot string, platforms map[string]gpipe.Platfo
 		},
 	}
 
-	signed, err := gpipe.Generate(cfg, tplFS, gpipe.ModeNormal)
+	signed, err := installer.Generate(context.Background(), cfg, tplFS, installer.ModeNormal, os.Stderr)
 	if err != nil {
 		return err
 	}
 
 	cfg.Sign = false
-	unsigned, err := gpipe.Generate(cfg, tplFS, gpipe.ModeNormal)
+	unsigned, err := installer.Generate(context.Background(), cfg, tplFS, installer.ModeNormal, os.Stderr)
 	if err != nil {
 		return err
 	}
@@ -126,18 +127,18 @@ func generateChecksums(fixtureDir string, tplFS fs.FS) error {
 		return err
 	}
 
-	cfg := &gpipe.Config{
+	cfg := &installer.Config{
 		GithubRepo: "testowner/testrepo",
 		Version:    "v1.2.3",
 		// Pinned so fixtures do not churn as `git describe` output changes
 		GpipeVersion: "v0.0.0-fixture",
 		Binary:       "mytool",
-		Platforms: map[string]gpipe.PlatformEntry{
+		Platforms: map[string]installer.PlatformEntry{
 			"linux_amd64": {Path: checksumsFixture, Name: "fake_binary"},
 		},
 	}
 
-	out, err := gpipe.Generate(cfg, tplFS, gpipe.ModeNormal)
+	out, err := installer.Generate(context.Background(), cfg, tplFS, installer.ModeNormal, os.Stderr)
 	if err != nil {
 		return err
 	}

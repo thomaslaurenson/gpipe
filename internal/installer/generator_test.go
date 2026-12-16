@@ -1,23 +1,26 @@
-package gpipe_test
+package installer_test
 
 import (
+	"bytes"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
-	gpipe "github.com/thomaslaurenson/gpipe/internal"
+	"github.com/thomaslaurenson/gpipe/internal/installer"
 )
 
 // testTemplateFS points at the root templates/ directory.
-// During go test, the working directory is set to the package source directory (internal/),
-// so ../templates resolves to the repo-root templates/ folder.
-var testTemplateFS = os.DirFS("../templates")
+// During go test, the working directory is set to the package source directory (internal/installer/),
+// so ../../templates resolves to the repo-root templates/ folder.
+var testTemplateFS = os.DirFS("../../templates")
 
 // minimalCfg returns a config pointing at real temp binary files.
-func minimalCfg(t *testing.T) (*gpipe.Config, string) {
+func minimalCfg(t *testing.T) (*installer.Config, string) {
 	t.Helper()
 	dir := t.TempDir()
 
@@ -26,21 +29,40 @@ func minimalCfg(t *testing.T) (*gpipe.Config, string) {
 		t.Fatal(err)
 	}
 
-	cfg := &gpipe.Config{
+	cfg := &installer.Config{
 		GithubRepo: "owner/mycli",
 		Version:    "v1.2.3",
 		Binary:     "mycli",
-		Platforms: map[string]gpipe.PlatformEntry{
+		Platforms: map[string]installer.PlatformEntry{
 			"linux_amd64": {Path: binPath, Name: "mycli-linux-x86_64"},
 		},
 	}
 	return cfg, dir
 }
 
+// fakeTool puts an executable shell script named name first on PATH for the
+// rest of the test. It sets PATH, so a test that calls it cannot be parallel.
+func fakeTool(t *testing.T, name, script string) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("fake tools are shell scripts")
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"+script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
+// lingerScript exits 0 but leaves a child holding its output open past
+// command's WaitDelay, so the run ends in exec.ErrWaitDelay: the command
+// finished without giving an answer.
+const lingerScript = "echo ok\nsleep 3 &\n"
+
 func TestGenerate_NoLeftoverMarkers(t *testing.T) {
 	t.Parallel()
 	cfg, _ := minimalCfg(t)
-	out, err := gpipe.Generate(cfg, testTemplateFS, gpipe.ModeNormal)
+	out, err := installer.Generate(t.Context(), cfg, testTemplateFS, installer.ModeNormal, io.Discard)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -55,7 +77,7 @@ func TestGenerate_NoLeftoverMarkers(t *testing.T) {
 func TestGenerate_ChecksumFormat(t *testing.T) {
 	t.Parallel()
 	cfg, _ := minimalCfg(t)
-	out, err := gpipe.Generate(cfg, testTemplateFS, gpipe.ModeNormal)
+	out, err := installer.Generate(t.Context(), cfg, testTemplateFS, installer.ModeNormal, io.Discard)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -91,7 +113,7 @@ func TestGenerate_MultiplePlatformsChecksumOrder(t *testing.T) {
 	dir := t.TempDir()
 
 	// Create fake binaries for multiple platforms
-	platforms := map[string]gpipe.PlatformEntry{}
+	platforms := map[string]installer.PlatformEntry{}
 	for _, p := range []struct {
 		id   string
 		name string
@@ -104,17 +126,17 @@ func TestGenerate_MultiplePlatformsChecksumOrder(t *testing.T) {
 		if err := os.WriteFile(binPath, []byte("fake binary "+p.id), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		platforms[p.id] = gpipe.PlatformEntry{Path: binPath, Name: p.name}
+		platforms[p.id] = installer.PlatformEntry{Path: binPath, Name: p.name}
 	}
 
-	cfg := &gpipe.Config{
+	cfg := &installer.Config{
 		GithubRepo: "owner/mycli",
 		Version:    "v1.2.3",
 		Binary:     "mycli",
 		Platforms:  platforms,
 	}
 
-	out, err := gpipe.Generate(cfg, testTemplateFS, gpipe.ModeNormal)
+	out, err := installer.Generate(t.Context(), cfg, testTemplateFS, installer.ModeNormal, io.Discard)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -149,7 +171,7 @@ func TestGenerate_MultiplePlatformsChecksumOrder(t *testing.T) {
 func TestGenerate_NoCompletionsOrDotfileWrites(t *testing.T) {
 	t.Parallel()
 	cfg, _ := minimalCfg(t)
-	out, err := gpipe.Generate(cfg, testTemplateFS, gpipe.ModeNormal)
+	out, err := installer.Generate(t.Context(), cfg, testTemplateFS, installer.ModeNormal, io.Discard)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -170,40 +192,40 @@ func TestGenerate_HookInjectedAndWrapped(t *testing.T) {
 		name     string
 		filename string
 		content  string
-		set      func(cfg *gpipe.Config, path string)
-		script   func(out *gpipe.Output) string
+		set      func(cfg *installer.Config, path string)
+		script   func(out *installer.Output) string
 		sentinel string
 	}{
 		{
 			name:     "sh pre-install",
 			filename: "pre-install.sh",
 			content:  "echo 'pre hook'",
-			set:      func(cfg *gpipe.Config, p string) { cfg.Hooks.PreSh = p },
-			script:   func(o *gpipe.Output) string { return o.InstallSh },
+			set:      func(cfg *installer.Config, p string) { cfg.Hooks.PreSh = p },
+			script:   func(o *installer.Output) string { return o.InstallSh },
 			sentinel: "# gpipe test: pre-install-hook",
 		},
 		{
 			name:     "sh post-install",
 			filename: "post-install.sh",
 			content:  "echo 'post hook'",
-			set:      func(cfg *gpipe.Config, p string) { cfg.Hooks.PostSh = p },
-			script:   func(o *gpipe.Output) string { return o.InstallSh },
+			set:      func(cfg *installer.Config, p string) { cfg.Hooks.PostSh = p },
+			script:   func(o *installer.Output) string { return o.InstallSh },
 			sentinel: "# gpipe test: post-install-hook",
 		},
 		{
 			name:     "ps1 pre-install",
 			filename: "pre-install.ps1",
 			content:  "Write-Host 'pre hook'",
-			set:      func(cfg *gpipe.Config, p string) { cfg.Hooks.PrePs1 = p },
-			script:   func(o *gpipe.Output) string { return o.InstallPs1 },
+			set:      func(cfg *installer.Config, p string) { cfg.Hooks.PrePs1 = p },
+			script:   func(o *installer.Output) string { return o.InstallPs1 },
 			sentinel: "# gpipe test: pre-install-hook",
 		},
 		{
 			name:     "ps1 post-install",
 			filename: "post-install.ps1",
 			content:  "Write-Host 'post hook'",
-			set:      func(cfg *gpipe.Config, p string) { cfg.Hooks.PostPs1 = p },
-			script:   func(o *gpipe.Output) string { return o.InstallPs1 },
+			set:      func(cfg *installer.Config, p string) { cfg.Hooks.PostPs1 = p },
+			script:   func(o *installer.Output) string { return o.InstallPs1 },
 			sentinel: "# gpipe test: post-install-hook",
 		},
 	}
@@ -218,7 +240,7 @@ func TestGenerate_HookInjectedAndWrapped(t *testing.T) {
 			}
 			tc.set(cfg, hookPath)
 
-			out, err := gpipe.Generate(cfg, testTemplateFS, gpipe.ModeNormal)
+			out, err := installer.Generate(t.Context(), cfg, testTemplateFS, installer.ModeNormal, io.Discard)
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
@@ -237,7 +259,7 @@ func TestGenerate_HookInjectedAndWrapped(t *testing.T) {
 func TestGenerate_NoHookLeavesNoMarker(t *testing.T) {
 	t.Parallel()
 	cfg, _ := minimalCfg(t)
-	out, err := gpipe.Generate(cfg, testTemplateFS, gpipe.ModeNormal)
+	out, err := installer.Generate(t.Context(), cfg, testTemplateFS, installer.ModeNormal, io.Discard)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -261,7 +283,7 @@ func TestGenerate_HookSyntaxErrorFails(t *testing.T) {
 		name     string
 		filename string
 		content  string
-		set      func(cfg *gpipe.Config, path string)
+		set      func(cfg *installer.Config, path string)
 		want     error
 		needPwsh bool
 	}{
@@ -269,15 +291,15 @@ func TestGenerate_HookSyntaxErrorFails(t *testing.T) {
 			name:     "broken bash hook",
 			filename: "bad.sh",
 			content:  "if [\n",
-			set:      func(cfg *gpipe.Config, p string) { cfg.Hooks.PreSh = p },
-			want:     gpipe.ErrBashSyntax,
+			set:      func(cfg *installer.Config, p string) { cfg.Hooks.PreSh = p },
+			want:     installer.ErrBashSyntax,
 		},
 		{
 			name:     "broken powershell hook",
 			filename: "bad.ps1",
 			content:  "if (\n",
-			set:      func(cfg *gpipe.Config, p string) { cfg.Hooks.PrePs1 = p },
-			want:     gpipe.ErrPs1Syntax,
+			set:      func(cfg *installer.Config, p string) { cfg.Hooks.PrePs1 = p },
+			want:     installer.ErrPs1Syntax,
 			needPwsh: true,
 		},
 	}
@@ -298,9 +320,55 @@ func TestGenerate_HookSyntaxErrorFails(t *testing.T) {
 			}
 			tc.set(cfg, hookPath)
 
-			_, err := gpipe.Generate(cfg, testTemplateFS, gpipe.ModeNormal)
+			_, err := installer.Generate(t.Context(), cfg, testTemplateFS, installer.ModeNormal, io.Discard)
 			if !errors.Is(err, tc.want) {
 				t.Errorf("expected %v, got: %v", tc.want, err)
+			}
+		})
+	}
+}
+
+func TestGenerate_UnfinishedHookCheckIsNotASyntaxError(t *testing.T) {
+	tests := []struct {
+		name     string
+		tool     string
+		filename string
+		set      func(cfg *installer.Config, path string)
+		notWant  error
+	}{
+		{
+			name:     "bash",
+			tool:     "bash",
+			filename: "hook.sh",
+			set:      func(cfg *installer.Config, p string) { cfg.Hooks.PreSh = p },
+			notWant:  installer.ErrBashSyntax,
+		},
+		{
+			name:     "pwsh",
+			tool:     "pwsh",
+			filename: "hook.ps1",
+			set:      func(cfg *installer.Config, p string) { cfg.Hooks.PrePs1 = p },
+			notWant:  installer.ErrPs1Syntax,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			fakeTool(t, tc.tool, lingerScript)
+
+			cfg, dir := minimalCfg(t)
+			hookPath := filepath.Join(dir, tc.filename)
+			if err := os.WriteFile(hookPath, []byte("echo hello\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			tc.set(cfg, hookPath)
+
+			_, err := installer.Generate(t.Context(), cfg, testTemplateFS, installer.ModeNormal, io.Discard)
+			if !errors.Is(err, exec.ErrWaitDelay) {
+				t.Errorf("expected %v, got: %v", exec.ErrWaitDelay, err)
+			}
+			if errors.Is(err, tc.notWant) {
+				t.Errorf("a check that did not finish was reported as %v", tc.notWant)
 			}
 		})
 	}
@@ -313,37 +381,45 @@ func TestGenerate_Ps1SyntaxCheckSkippedWhenPwshMissing(t *testing.T) {
 	hookPath := filepath.Join(dir, "hook.ps1")
 	os.WriteFile(hookPath, []byte("Write-Host 'hello'\n"), 0o644)
 
-	cfg := &gpipe.Config{
+	cfg := &installer.Config{
 		GithubRepo: "owner/mycli",
 		Version:    "v1.2.3",
 		Binary:     "mycli",
-		Platforms: map[string]gpipe.PlatformEntry{
+		Platforms: map[string]installer.PlatformEntry{
 			"linux_amd64": {Path: "/nonexistent", Name: "mycli-linux-x86_64"},
 		},
-		Hooks: gpipe.Hooks{PrePs1: hookPath},
+		Hooks: installer.Hooks{PrePs1: hookPath},
 	}
 
 	// Should not error on missing pwsh - syntax check is skipped with a warning
-	_, err := gpipe.Generate(cfg, testTemplateFS, gpipe.ModeDryRun)
+	var warnings bytes.Buffer
+	_, err := installer.Generate(t.Context(), cfg, testTemplateFS, installer.ModeDryRun, &warnings)
 	if err != nil {
 		t.Fatalf("missing pwsh should skip syntax check, not error: %v", err)
+	}
+	if !strings.Contains(warnings.String(), "pwsh") || !strings.Contains(warnings.String(), hookPath) {
+		t.Errorf("warnings should name pwsh and the hook, got: %q", warnings.String())
 	}
 }
 
 func TestGenerate_DryRunSkipsMissingBinary(t *testing.T) {
 	t.Parallel()
-	cfg := &gpipe.Config{
+	cfg := &installer.Config{
 		GithubRepo: "owner/mycli",
 		Version:    "v1.2.3",
 		Binary:     "mycli",
-		Platforms: map[string]gpipe.PlatformEntry{
+		Platforms: map[string]installer.PlatformEntry{
 			"linux_amd64": {Path: "/nonexistent/mycli-linux-x86_64", Name: "mycli-linux-x86_64"},
 		},
 	}
 
-	out, err := gpipe.Generate(cfg, testTemplateFS, gpipe.ModeDryRun)
+	var warnings bytes.Buffer
+	out, err := installer.Generate(t.Context(), cfg, testTemplateFS, installer.ModeDryRun, &warnings)
 	if err != nil {
 		t.Fatalf("dry-run should not error on missing binary, got: %v", err)
+	}
+	if !strings.Contains(warnings.String(), "linux_amd64") {
+		t.Errorf("warnings should name the skipped platform, got: %q", warnings.String())
 	}
 	if strings.Contains(out.Checksums, "mycli-linux-x86_64") {
 		t.Errorf("missing binary should have no checksum entry, got: %q", out.Checksums)
@@ -362,7 +438,7 @@ func TestGenerate_DryRunSkipsMissingBinary(t *testing.T) {
 func TestGenerate_HeaderPresent(t *testing.T) {
 	t.Parallel()
 	cfg, _ := minimalCfg(t)
-	out, err := gpipe.Generate(cfg, testTemplateFS, gpipe.ModeNormal)
+	out, err := installer.Generate(t.Context(), cfg, testTemplateFS, installer.ModeNormal, io.Discard)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -379,7 +455,7 @@ func TestGenerate_GpipeVersionStamped(t *testing.T) {
 	cfg, _ := minimalCfg(t) // Version: v1.2.3
 	cfg.GpipeVersion = "v1.4.2"
 
-	out, err := gpipe.Generate(cfg, testTemplateFS, gpipe.ModeNormal)
+	out, err := installer.Generate(t.Context(), cfg, testTemplateFS, installer.ModeNormal, io.Discard)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -398,7 +474,7 @@ func TestGenerate_GpipeVersionDefaultsToUnknown(t *testing.T) {
 	t.Parallel()
 	cfg, _ := minimalCfg(t) // GpipeVersion deliberately unset
 
-	out, err := gpipe.Generate(cfg, testTemplateFS, gpipe.ModeNormal)
+	out, err := installer.Generate(t.Context(), cfg, testTemplateFS, installer.ModeNormal, io.Discard)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -432,7 +508,7 @@ func TestGenerate_GpipeVersionStampIsTagPrefixed(t *testing.T) {
 			cfg, _ := minimalCfg(t)
 			cfg.GpipeVersion = tc.given
 
-			out, err := gpipe.Generate(cfg, testTemplateFS, gpipe.ModeNormal)
+			out, err := installer.Generate(t.Context(), cfg, testTemplateFS, installer.ModeNormal, io.Discard)
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
@@ -489,7 +565,7 @@ func TestGenerate_CosignIdentity(t *testing.T) {
 			cfg.Version = tc.version
 			cfg.Sign = true
 
-			out, err := gpipe.Generate(cfg, testTemplateFS, gpipe.ModeNormal)
+			out, err := installer.Generate(t.Context(), cfg, testTemplateFS, installer.ModeNormal, io.Discard)
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
@@ -508,7 +584,7 @@ func TestGenerate_Ps1FunctionsPresent(t *testing.T) {
 	t.Parallel()
 	cfg, _ := minimalCfg(t)
 	cfg.Sign = true // Confirm-Signature is rendered only for a signed release
-	out, err := gpipe.Generate(cfg, testTemplateFS, gpipe.ModeNormal)
+	out, err := installer.Generate(t.Context(), cfg, testTemplateFS, installer.ModeNormal, io.Discard)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -533,7 +609,7 @@ func TestGenerate_Ps1FunctionsPresent(t *testing.T) {
 func TestGenerate_Ps1DotSourceGuardPresent(t *testing.T) {
 	t.Parallel()
 	cfg, _ := minimalCfg(t)
-	out, err := gpipe.Generate(cfg, testTemplateFS, gpipe.ModeNormal)
+	out, err := installer.Generate(t.Context(), cfg, testTemplateFS, installer.ModeNormal, io.Discard)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -546,7 +622,7 @@ func TestGenerate_Ps1DotSourceGuardPresent(t *testing.T) {
 func TestGenerate_Ps1ScriptScopeConstants(t *testing.T) {
 	t.Parallel()
 	cfg, _ := minimalCfg(t)
-	out, err := gpipe.Generate(cfg, testTemplateFS, gpipe.ModeNormal)
+	out, err := installer.Generate(t.Context(), cfg, testTemplateFS, installer.ModeNormal, io.Discard)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -566,7 +642,7 @@ func TestGenerate_ShFunctionsPresent(t *testing.T) {
 	t.Parallel()
 	cfg, _ := minimalCfg(t)
 	cfg.Sign = true // verify_signature is rendered only for a signed release
-	out, err := gpipe.Generate(cfg, testTemplateFS, gpipe.ModeNormal)
+	out, err := installer.Generate(t.Context(), cfg, testTemplateFS, installer.ModeNormal, io.Discard)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -592,7 +668,7 @@ func TestGenerate_ShFunctionsPresent(t *testing.T) {
 func TestGenerate_ShBashSourceGuardPresent(t *testing.T) {
 	t.Parallel()
 	cfg, _ := minimalCfg(t)
-	out, err := gpipe.Generate(cfg, testTemplateFS, gpipe.ModeNormal)
+	out, err := installer.Generate(t.Context(), cfg, testTemplateFS, installer.ModeNormal, io.Discard)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -607,7 +683,7 @@ func TestGenerate_ShBashSourceGuardPresent(t *testing.T) {
 func TestGenerate_DoesNotRequireCosign(t *testing.T) {
 	t.Parallel()
 	cfg, _ := minimalCfg(t)
-	if _, err := gpipe.Generate(cfg, testTemplateFS, gpipe.ModeNormal); err != nil {
+	if _, err := installer.Generate(t.Context(), cfg, testTemplateFS, installer.ModeNormal, io.Discard); err != nil {
 		t.Fatalf("generation should not require cosign, got error: %v", err)
 	}
 }
@@ -618,7 +694,7 @@ func TestGenerate_DoesNotRequireCosign(t *testing.T) {
 func TestGenerate_UnsignedOmitsSignatureVerification(t *testing.T) {
 	t.Parallel()
 	cfg, _ := minimalCfg(t) // Sign deliberately unset
-	out, err := gpipe.Generate(cfg, testTemplateFS, gpipe.ModeNormal)
+	out, err := installer.Generate(t.Context(), cfg, testTemplateFS, installer.ModeNormal, io.Discard)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -636,7 +712,7 @@ func TestGenerate_SignedVerifiesSignature(t *testing.T) {
 	t.Parallel()
 	cfg, _ := minimalCfg(t)
 	cfg.Sign = true
-	out, err := gpipe.Generate(cfg, testTemplateFS, gpipe.ModeNormal)
+	out, err := installer.Generate(t.Context(), cfg, testTemplateFS, installer.ModeNormal, io.Discard)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -656,9 +732,9 @@ func TestGenerate_SignedVerifiesSignature(t *testing.T) {
 func TestSignChecksums_CosignMissingReturnsError(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
 
-	err := gpipe.SignChecksums("/some/checksums.txt")
-	if !errors.Is(err, gpipe.ErrCosignNotFound) {
-		t.Errorf("expected %v, got: %v", gpipe.ErrCosignNotFound, err)
+	err := installer.SignChecksums(t.Context(), "/some/checksums.txt")
+	if !errors.Is(err, installer.ErrCosignNotFound) {
+		t.Errorf("expected %v, got: %v", installer.ErrCosignNotFound, err)
 	}
 }
 
@@ -670,19 +746,23 @@ func TestSignChecksums_BashSyntaxCheckSkippedWhenBashMissing(t *testing.T) {
 	// Valid bash syntax - should not error even without bash available
 	os.WriteFile(hookPath, []byte("echo hello\n"), 0o644)
 
-	cfg := &gpipe.Config{
+	cfg := &installer.Config{
 		GithubRepo: "owner/mycli",
 		Version:    "v1.2.3",
 		Binary:     "mycli",
-		Platforms: map[string]gpipe.PlatformEntry{
+		Platforms: map[string]installer.PlatformEntry{
 			"linux_amd64": {Path: "/nonexistent", Name: "mycli-linux-x86_64"},
 		},
-		Hooks: gpipe.Hooks{PreSh: hookPath},
+		Hooks: installer.Hooks{PreSh: hookPath},
 	}
 
 	// Should not error on missing bash - syntax check is skipped with a warning
-	_, err := gpipe.Generate(cfg, testTemplateFS, gpipe.ModeDryRun)
+	var warnings bytes.Buffer
+	_, err := installer.Generate(t.Context(), cfg, testTemplateFS, installer.ModeDryRun, &warnings)
 	if err != nil {
 		t.Fatalf("missing bash should skip syntax check, not error: %v", err)
+	}
+	if !strings.Contains(warnings.String(), "bash") || !strings.Contains(warnings.String(), hookPath) {
+		t.Errorf("warnings should name bash and the hook, got: %q", warnings.String())
 	}
 }
