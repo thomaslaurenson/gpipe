@@ -8,8 +8,8 @@ import (
 //go:embed templates
 var embeddedTemplates embed.FS
 
-// templateFS is the embedded templates directory
-// Paths within the FS are rooted at the templates directory: "install.sh", "install.ps1"
+// templateFS is the embedded templates directory. Paths within it are rooted at
+// that directory, such as "install.sh" and "install.ps1".
 var templateFS = func() fs.FS {
 	sub, err := fs.Sub(embeddedTemplates, "templates")
 	if err != nil {

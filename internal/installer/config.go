@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -355,15 +356,5 @@ func validateHookFile(path, key, expectedExt string) error {
 }
 
 func isValidPlatform(platform string) bool {
-	for _, v := range ValidPlatforms {
-		if v == platform {
-			return true
-		}
-	}
-	return false
-}
-
-// ParseGitRemote is an exported wrapper around parseGitRemote for testing.
-func ParseGitRemote(remote string) string {
-	return parseGitRemote(remote)
+	return slices.Contains(ValidPlatforms, platform)
 }

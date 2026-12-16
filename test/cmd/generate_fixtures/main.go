@@ -1,7 +1,7 @@
-// generate_fixtures renders the install-script fixtures used by the bash (bats)
-// and PowerShell (Pester) test suites into test/fixtures/, using the real gpipe
-// generator so the fixtures always match the current templates rather than
-// being hand-maintained.
+// Command generate_fixtures renders the install-script fixtures used by the
+// bash (bats) and PowerShell (Pester) test suites into test/fixtures/, using
+// the real gpipe generator so the fixtures always match the current templates
+// rather than being hand-maintained.
 //
 // It produces:
 //

@@ -328,7 +328,7 @@ func validatePs1Syntax(ctx context.Context, path string, warnings io.Writer) err
 		return nil
 	}
 	cmd := command(ctx, pwsh, "-NoProfile", "-NonInteractive", "-Command", ps1ParseCheckScript)
-	cmd.Env = append(os.Environ(), "GPIPE_HOOK_PATH="+path)
+	cmd.Env = append(cmd.Environ(), "GPIPE_HOOK_PATH="+path)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("%w %q:\n%s", ErrPs1Syntax, path, bytes.TrimSpace(out))

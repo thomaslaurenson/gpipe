@@ -19,8 +19,8 @@ func newValidateCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "validate",
 		Short: "Validate config and hooks without generating files",
-		Long: `Validate .gpipe.yml structure, platform identifiers, hook file existence,
-hook syntax, and version format. No files are generated.
+		Long: `Validate .gpipe.yml structure, platform identifiers, hook file names and
+existence, and version format. No files are generated.
 
 --repo and --version are optional for validate. If not provided, auto-detection
 from git is attempted. Validation proceeds even if detection fails for these fields.
@@ -30,9 +30,9 @@ Suitable as a pre-commit hook or CI lint step.`,
 			return runValidate(cmd, opts)
 		},
 	}
-	cmd.Flags().StringVar(&opts.configPath, "config", ".gpipe.yml", "Path to config file")
-	cmd.Flags().StringVar(&opts.repo, "repo", "", "GitHub repo in owner/repo format (optional, auto-detected if not set)")
-	cmd.Flags().StringVar(&opts.version, "version", "", "Version to validate format of (optional, auto-detected if not set)")
+	cmd.Flags().StringVar(&opts.configPath, "config", ".gpipe.yml", "path to the config file")
+	cmd.Flags().StringVar(&opts.repo, "repo", "", "repository on GitHub as owner/repo, detected from the origin remote when not given")
+	cmd.Flags().StringVar(&opts.version, "version", "", "version to check the format of, detected from the nearest git tag when not given")
 	return cmd
 }
 

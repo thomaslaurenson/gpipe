@@ -28,15 +28,26 @@ Reads configuration from .gpipe.yml and computes SHA256 checksums for each platf
 
 --repo and --version are required. If not provided via flags, they are auto-detected
 from the git remote origin URL and the nearest git tag respectively.`,
+		Example: `  # Generate for the repository and tag found in git
+  gpipe generate
+
+  # Name the repository and version instead
+  gpipe generate --repo owner/repo --version v1.2.3
+
+  # Check the scripts before every binary is built
+  gpipe generate --dry-run
+
+  # Sign checksums.txt with cosign as well
+  gpipe generate --sign`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return a.runGenerate(cmd, opts)
 		},
 	}
-	cmd.Flags().StringVar(&opts.repo, "repo", "", "GitHub repo in owner/repo format (auto-detected from git remote if not set)")
-	cmd.Flags().StringVar(&opts.version, "version", "", "Release version tag, e.g. v1.2.3 (auto-detected from git tags if not set)")
-	cmd.Flags().StringVar(&opts.configPath, "config", ".gpipe.yml", "Path to config file")
-	cmd.Flags().BoolVar(&opts.dryRun, "dry-run", false, "Generate scripts without requiring all binaries to be present")
-	cmd.Flags().BoolVar(&opts.sign, "sign", false, "Sign checksums.txt with cosign after generation; the installers then verify that signature")
+	cmd.Flags().StringVar(&opts.repo, "repo", "", "repository on GitHub as owner/repo, detected from the origin remote when not given")
+	cmd.Flags().StringVar(&opts.version, "version", "", "release version tag, such as v1.2.3, detected from the nearest git tag when not given")
+	cmd.Flags().StringVar(&opts.configPath, "config", ".gpipe.yml", "path to the config file")
+	cmd.Flags().BoolVar(&opts.dryRun, "dry-run", false, "generate the scripts without requiring every binary to be present")
+	cmd.Flags().BoolVar(&opts.sign, "sign", false, "sign checksums.txt with cosign, so the installers verify that signature")
 	return cmd
 }
 
