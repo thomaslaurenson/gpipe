@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -38,6 +39,25 @@ func minimalCfg(t *testing.T) (*installer.Config, string) {
 	}
 	return cfg, dir
 }
+
+// fakeTool puts an executable shell script named name first on PATH for the
+// rest of the test. It sets PATH, so a test that calls it cannot be parallel.
+func fakeTool(t *testing.T, name, script string) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("fake tools are shell scripts")
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"+script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
+// lingerScript exits 0 but leaves a child holding its output open past
+// command's WaitDelay, so the run ends in exec.ErrWaitDelay: the command
+// finished without giving an answer.
+const lingerScript = "echo ok\nsleep 3 &\n"
 
 func TestGenerate_NoLeftoverMarkers(t *testing.T) {
 	t.Parallel()
@@ -303,6 +323,52 @@ func TestGenerate_HookSyntaxErrorFails(t *testing.T) {
 			_, err := installer.Generate(t.Context(), cfg, testTemplateFS, installer.ModeNormal, io.Discard)
 			if !errors.Is(err, tc.want) {
 				t.Errorf("expected %v, got: %v", tc.want, err)
+			}
+		})
+	}
+}
+
+func TestGenerate_UnfinishedHookCheckIsNotASyntaxError(t *testing.T) {
+	tests := []struct {
+		name     string
+		tool     string
+		filename string
+		set      func(cfg *installer.Config, path string)
+		notWant  error
+	}{
+		{
+			name:     "bash",
+			tool:     "bash",
+			filename: "hook.sh",
+			set:      func(cfg *installer.Config, p string) { cfg.Hooks.PreSh = p },
+			notWant:  installer.ErrBashSyntax,
+		},
+		{
+			name:     "pwsh",
+			tool:     "pwsh",
+			filename: "hook.ps1",
+			set:      func(cfg *installer.Config, p string) { cfg.Hooks.PrePs1 = p },
+			notWant:  installer.ErrPs1Syntax,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			fakeTool(t, tc.tool, lingerScript)
+
+			cfg, dir := minimalCfg(t)
+			hookPath := filepath.Join(dir, tc.filename)
+			if err := os.WriteFile(hookPath, []byte("echo hello\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			tc.set(cfg, hookPath)
+
+			_, err := installer.Generate(t.Context(), cfg, testTemplateFS, installer.ModeNormal, io.Discard)
+			if !errors.Is(err, exec.ErrWaitDelay) {
+				t.Errorf("expected %v, got: %v", exec.ErrWaitDelay, err)
+			}
+			if errors.Is(err, tc.notWant) {
+				t.Errorf("a check that did not finish was reported as %v", tc.notWant)
 			}
 		})
 	}

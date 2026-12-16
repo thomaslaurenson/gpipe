@@ -239,11 +239,17 @@ func DetectVersion(ctx context.Context) (string, error) {
 	}
 
 	out, err := command(ctx, git, "describe", "--tags", "--exact-match", "HEAD").CombinedOutput()
-	if err == nil {
+	switch {
+	case err == nil:
 		version := strings.TrimSpace(string(out))
 		if semverPattern.MatchString(version) {
 			return version, nil
 		}
+	case !exitedNonZero(err):
+		// A non-zero exit means HEAD has no tag of its own, which the nearest
+		// tag below handles. Anything else means git gave no answer, and
+		// falling through would stamp a tagged commit as -dev.
+		return "", fmt.Errorf("git describe --tags --exact-match: %w", err)
 	}
 
 	out, err = command(ctx, git, "describe", "--tags", "--abbrev=0").CombinedOutput()

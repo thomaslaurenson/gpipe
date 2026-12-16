@@ -1,7 +1,9 @@
 package installer_test
 
 import (
+	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 
@@ -276,6 +278,21 @@ func TestValidate_ValidVersionFormats(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A tag lookup that does not finish is not an untagged HEAD. Falling through to
+// the nearest tag would stamp a release built exactly on v1.2.3 as v1.2.3-dev.
+func TestDetectVersion_UnfinishedTagLookupIsAnError(t *testing.T) {
+	fakeTool(t, "git", `case "$*" in
+  *--exact-match*) echo v1.2.3; sleep 3 & ;;
+  *) echo v1.2.3 ;;
+esac
+`)
+
+	version, err := installer.DetectVersion(t.Context())
+	if !errors.Is(err, exec.ErrWaitDelay) {
+		t.Errorf("expected %v, got version %q and error: %v", exec.ErrWaitDelay, version, err)
 	}
 }
 
